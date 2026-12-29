@@ -10,11 +10,12 @@ The initial React/Vite client lives in `apps/web`. It is a front-end prototype p
 
 ## Start locally
 
-1. Download and extract `openmusic-starter.zip`.
-2. Open the extracted `openmusic-starter` folder in a terminal.
-3. Use Node.js 22 or newer.
+1. Clone the repository.
+2. Use Node.js 22 or newer.
 
 ```bash
+git clone https://github.com/zmlsaggg/Openmusic.git
+cd Openmusic
 npm install
 npm run dev
 ```
