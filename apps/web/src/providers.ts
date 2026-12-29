@@ -855,6 +855,13 @@ export function getMusicProviders(): ProviderHealth[] {
       detail: "Официальный API · без ключа · бесплатные по условиям лицензии треки с прямым MP3",
     },
     {
+      id: "catalog-site",
+      name: "MP3 / community catalogs",
+      configured: true,
+      state: "ready",
+      detail: "14 priority HTML search adapters · original site player where embedding is allowed",
+    },
+    {
       id: "custom-url",
       name: "Мои аудиоссылки",
       configured: directAudioSources.length > 0,
