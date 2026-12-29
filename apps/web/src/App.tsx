@@ -648,6 +648,8 @@ export default function App() {
       setSoundCloudTrack(null);
       setCurrentFullTrack(track);
       setYoutubeTrack(track);
+      setSoundCloudTrack(null);
+      setCatalogSiteTrack(null);
       setPlaybackTime(0);
       setPlaybackDuration(track.durationMs / 1000);
       setStreamStatus("playing");
@@ -767,6 +769,8 @@ export default function App() {
     setSelectedVariantId(track.variants[0].id);
     setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 40));
     setYoutubeTrack(null);
+    setSoundCloudTrack(null);
+    setCatalogSiteTrack(null);
     setStreamStatus("connecting");
     setStreamMessage("Ищем полную версию: " + track.title);
     window.location.hash = "#/search";
