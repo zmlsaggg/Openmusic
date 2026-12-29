@@ -185,11 +185,6 @@ export function recommendTracks<T extends RecommendationCandidate>(
   }
 
   const hasTasteProfile = liked.size + recent.size + playlist.size > 0;
-  const preferredTags = [...affinity.entries()]
-    .filter(([, value]) => value > 0.2)
-    .sort((first, second) => second[1] - first[1])
-    .slice(0, 5)
-    .map(([tag]) => tag);
   const daySeed = dailySeed();
   const moodCandidates = catalogue.filter((track) =>
     !liked.has(track.id) && !disliked.has(track.id) && (!mood || track.moods.includes(mood)),
