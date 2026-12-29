@@ -14,6 +14,12 @@ import {
   Pause,
   ExternalLink,
   Search,
+  Settings,
+  UserRound,
+  Server,
+  Link2,
+  Youtube,
+  ShieldCheck,
   Sparkles,
   ThumbsDown,
   Trash2,
@@ -27,6 +33,16 @@ import {
   getMusicProviders,
   searchFullTrackSources,
   setJamendoClientId,
+  setYouTubeApiKey,
+  hasYouTubeApiKey,
+  getOpenSubsonicSources,
+  connectOpenSubsonicSource,
+  removeOpenSubsonicSource,
+  getDirectAudioSources,
+  addDirectAudioSource,
+  removeDirectAudioSource,
+  type DirectAudioSource,
+  type OpenSubsonicSource,
   type FullTrackResult,
   type MusicSourceId,
   type ProviderSearchResult,
@@ -74,7 +90,8 @@ type Page =
   | "liked"
   | "history"
   | "playlists"
-  | "playlist";
+  | "playlist"
+  | "settings";
 
 type Route = {
   page: Page;
@@ -222,7 +239,7 @@ function readRoute(): Route {
     }
   }
 
-  if (["wave", "search", "library", "liked", "history", "playlists"].includes(page)) {
+  if (["wave", "search", "library", "liked", "history", "playlists", "settings"].includes(page)) {
     return { page };
   }
 
@@ -511,6 +528,7 @@ export default function App() {
     history: "История",
     playlists: "Плейлисты",
     playlist: "Плейлист",
+    settings: "Профиль и источники",
   }[page]);
 
   function recordProviderStartup(providerId: string, elapsedMs: number) {
