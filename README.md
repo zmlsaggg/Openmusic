@@ -40,6 +40,23 @@ Private, deleted, region-restricted or non-embeddable tracks may remain unavaila
 
 A single public video can be imported by URL through YouTube oEmbed without an API key. A playlist can be imported with a free YouTube Data API v3 key, subject to the standard API quota. Playback always remains in YouTube's official embedded player; OpenMusic does not extract the media stream.
 
+## Full-track search and playback
+
+- Free To Use is queried through its public API. OpenMusic filters out premium tracks and uses the API's direct MP3 file field only for tracks offered under the Free To Use licence. The result links back to Free To Use for attribution. Check its current licence terms before redistribution or commercial use.
+- Audius streams through its official API, and Internet Archive results require an explicit Creative Commons/public-domain licence.
+- YouTube and SoundCloud playback stays in their official embedded players.
+- OpenSubsonic/Navidrome provides full-track playback from a library the listener controls.
+
+OpenMusic also registers 32 MP3/community catalogue candidates. The four user-provided sites and ten priority catalogues are searched through a same-origin HTML form discovered by a Cloudflare Pages Function, subject to each site's `robots.txt`, public availability and same-host redirects. Results use the original catalogue player embedded in OpenMusic; this is not a direct audio stream and cannot suppress advertisements or overcome iframe restrictions. The remaining candidates support HTML metadata import until a safe, source-specific search adapter is added. See [the catalogue network notes](docs/mp3-catalog-sources.md).
+
+## Monthly fan chart
+
+The dedicated **Чарт** tab ranks tracks by unique monthly views + five points per unique monthly like. The period rolls over monthly in UTC. The current leader is featured on the home page with profanity censored in the displayed title/artist. The client provides a device-local preview; a shared cross-user chart requires the Cloudflare D1 migration and a Pages binding named `DB`. An anonymous localStorage viewer ID is a lightweight deduplication mechanism, not strong anti-fraud identity. See [fan chart setup](docs/fan-chart.md).
+
+## Personalized Wave
+
+The Wave now weighs likes, playlists, recency, artist affinity and dislikes, adds controlled exploration, rotates a daily deterministic discovery seed and limits repeated artists/tags for more varied sessions.
+
 ## Catalog aggregation
 
 The TypeScript catalog service is implemented in apps/web/src/catalog/:
