@@ -1373,6 +1373,25 @@ export default function App() {
                 <div className="hero-index">01 <span>/</span> 04</div>
               </section>
 
+              {chartSnapshot.entries[0] && (
+                <section className="fan-chart-feature">
+                  <div className="fan-chart-feature-cover">
+                    {chartSnapshot.entries[0].artworkUrl
+                      ? <img src={chartSnapshot.entries[0].artworkUrl} alt="" />
+                      : <AudioLines size={34} />}
+                  </div>
+                  <div className="fan-chart-feature-copy">
+                    <span><Trophy size={13} /> ЛИДЕР МЕСЯЦА</span>
+                    <h2>{censorExplicitText(chartSnapshot.entries[0].title)}</h2>
+                    <p>{censorExplicitText(chartSnapshot.entries[0].artist)}</p>
+                    <small>{chartSnapshot.entries[0].score.toLocaleString("ru-RU")} очков · {chartSnapshot.entries[0].likes} лайков</small>
+                  </div>
+                  <button className="hero-primary" onClick={() => playChartEntry(chartSnapshot.entries[0])}>
+                    <Play size={15} fill="currentColor" /> Слушать
+                  </button>
+                </section>
+              )}
+
               <section className="home-section">
                 <SectionHeading title="Подобрали для тебя" href="#/wave" action="Вся волна" />
                 <div className="shelf">
@@ -1444,6 +1463,64 @@ export default function App() {
               {recommendations.length
                 ? renderTrackRows(recommendations.map((item) => item.track), recommendationReasons)
                 : <div className="empty-state"><Heart size={25} /><strong>В этой подборке пока нет треков</strong><button className="text-button" onClick={() => setMood("")}>Сбросить настроение</button></div>}
+            </>
+          )}
+
+          {page === "charts" && (
+            <>
+              <div className="page-intro chart-page-intro">
+                <div>
+                  <h1>Фан-чарт</h1>
+                  <span>{new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(chartSnapshot.monthKey + "-01T00:00:00Z"))} · обновляется каждый месяц</span>
+                </div>
+                <div className={"chart-source-label " + chartSnapshot.source}>
+                  {chartSnapshot.source === "community" ? "Общий чарт OpenMusic" : "Предварительный чарт этого устройства"}
+                </div>
+              </div>
+
+              <div className="chart-rules">
+                <span><strong>1 просмотр</strong> = 1 балл</span>
+                <span><strong>1 лайк</strong> = 5 баллов</span>
+                <span>Один пользователь учитывается один раз на трек за месяц.</span>
+              </div>
+
+              {chartSnapshot.entries.length ? (
+                <div className="fan-chart-list">
+                  {chartSnapshot.entries.map((entry, index) => (
+                    <article className={"fan-chart-row" + (index === 0 ? " leader" : "")} key={entry.id}>
+                      <span className="fan-chart-rank">{String(index + 1).padStart(2, "0")}</span>
+                      {entry.artworkUrl
+                        ? <img className="fan-chart-art" src={entry.artworkUrl} alt="" loading="lazy" />
+                        : <div className="fan-chart-art fan-chart-art-empty"><AudioLines size={20} /></div>}
+                      <button className="fan-chart-track" onClick={() => playChartEntry(entry)}>
+                        <strong>{censorExplicitText(entry.title)}</strong>
+                        <span>{censorExplicitText(entry.artist)}</span>
+                      </button>
+                      <div className="fan-chart-stats">
+                        <strong>{entry.score.toLocaleString("ru-RU")}</strong>
+                        <span>{entry.views.toLocaleString("ru-RU")} просм. · {entry.likes.toLocaleString("ru-RU")} лайков</span>
+                      </div>
+                      <button className={"fan-chart-like" + (entry.likedByViewer ? " active" : "")}
+                        onClick={() => toggleChartEntryLike(entry)}
+                        aria-label={entry.likedByViewer ? "Убрать лайк" : "Нравится"}>
+                        <Heart size={16} fill={entry.likedByViewer ? "currentColor" : "none"} />
+                      </button>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty-state chart-empty-state">
+                  <Trophy size={28} />
+                  <strong>Чарт этого месяца пока пуст</strong>
+                  <span>Слушай треки и поддерживай любимые лайками — рейтинг соберётся из активности слушателей.</span>
+                </div>
+              )}
+
+              <p className="chart-footnote">
+                {chartSnapshot.source === "community"
+                  ? "Это общий месячный рейтинг OpenMusic. Для нового месяца начинается новый рейтинг, история предыдущих месяцев остаётся в базе."
+                  : "Сейчас показана локальная демонстрация. Для общего рейтинга между пользователями нужно подключить Cloudflare D1 — инструкция находится в docs/fan-chart.md."}
+              </p>
             </>
           )}
 
@@ -1688,6 +1765,7 @@ export default function App() {
                               <small>{track.sources.map((source) => source.label).join(" · ")}</small>
                             </div>
                             <div className="imported-track-stat"><strong>{Math.round(track.totalPopularity)}</strong><small>score</small></div>
+                            <button className={"subtle-icon imported-track-like" + (likedIds.includes(track.id) ? " active" : "")} onClick={() => toggleImportedTrackLike(track)} aria-label={likedIds.includes(track.id) ? "Убрать лайк" : "Нравится"}><Heart size={15} fill={likedIds.includes(track.id) ? "currentColor" : "none"} /></button>
                             <button className="primary-button imported-play-button" onClick={() => { void playImportedTrack(track); }} disabled={resolvingImportedId === track.id}>
                               <Play size={14} fill="currentColor" /> {resolvingImportedId === track.id ? "Ищем…" : "Play"}
                             </button>
@@ -1740,7 +1818,8 @@ export default function App() {
                           <strong>{track.title}</strong><span>{track.artist}</span>
                           <small>{track.sources.map((source) => source.label).join(" · ")}</small>
                         </div>
-                        <button className="primary-button imported-play-button" onClick={() => { void playImportedTrack(track); }} disabled={resolvingImportedId === track.id}>
+                        <button className={"subtle-icon imported-track-like" + (likedIds.includes(track.id) ? " active" : "")} onClick={() => toggleImportedTrackLike(track)} aria-label={likedIds.includes(track.id) ? "Убрать лайк" : "Нравится"}><Heart size={15} fill={likedIds.includes(track.id) ? "currentColor" : "none"} /></button>
+                            <button className="primary-button imported-play-button" onClick={() => { void playImportedTrack(track); }} disabled={resolvingImportedId === track.id}>
                           <Play size={14} fill="currentColor" /> {resolvingImportedId === track.id ? "Ищем…" : "Play"}
                         </button>
                       </div>
