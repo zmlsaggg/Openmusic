@@ -1070,21 +1070,84 @@ export default function App() {
         </div>
       </main>
 
+      <audio
+        ref={audioRef}
+        preload="none"
+        onTimeUpdate={(event) => setPlaybackTime(event.currentTarget.currentTime)}
+        onLoadedMetadata={(event) => {
+          const duration = event.currentTarget.duration;
+          setPlaybackDuration(Number.isFinite(duration) ? duration : (currentFullTrack?.durationMs ?? 0) / 1000);
+        }}
+        onPause={() => {
+          if (streamStatus === "playing") setStreamStatus("paused");
+        }}
+        onEnded={() => setStreamStatus("paused")}
+        onError={() => {
+          if (streamStatus !== "playing" || !currentFullTrack) return;
+          const failedProvider = currentFullTrack.providerId;
+          const fallback = getEquivalentFullTrackCandidates(currentFullTrack, providerResults.tracks)
+            .find((candidate) => candidate.providerId !== failedProvider);
+          if (fallback) void playFullTrack(fallback, [failedProvider]);
+          else {
+            setStreamStatus("error");
+            setStreamMessage("Поток прервался, подходящего резервного источника не найдено");
+          }
+        }}
+      />
+
       <footer className="player-bar">
         <div className="player-track">
-          <CoverArt track={selectedTrack} className="player-cover" />
-          <div className="player-track-copy"><strong>{selectedTrack.title}</strong><span>{selectedTrack.artist}</span></div>
-          <button className={"player-like" + (likedIds.includes(selectedTrack.id) ? " active" : "")} onClick={() => toggleLike(selectedTrack.id)} aria-label="Нравится">
-            <Heart size={17} fill={likedIds.includes(selectedTrack.id) ? "currentColor" : "none"} />
-          </button>
+          {currentFullTrack ? (
+            currentFullTrack.artworkUrl ? (
+              <img className="player-cover remote-player-cover" src={currentFullTrack.artworkUrl} alt="" />
+            ) : (
+              <div className="player-cover remote-player-fallback"><AudioLines size={20} /></div>
+            )
+          ) : <CoverArt track={selectedTrack} className="player-cover" />}
+          <div className="player-track-copy">
+            <strong>{currentFullTrack?.title ?? selectedTrack.title}</strong>
+            <span>{currentFullTrack?.artist ?? selectedTrack.artist}</span>
+          </div>
+          {!currentFullTrack && (
+            <button className={"player-like" + (likedIds.includes(selectedTrack.id) ? " active" : "")} onClick={() => toggleLike(selectedTrack.id)} aria-label="Нравится">
+              <Heart size={17} fill={likedIds.includes(selectedTrack.id) ? "currentColor" : "none"} />
+            </button>
+          )}
         </div>
         <div className="player-center">
-          <div className="player-state"><span className="player-live-dot" /> Источник не подключён</div>
-          <div className="player-line"><span /></div>
+          <div className="player-state">
+            <span className={"player-live-dot" + (streamStatus === "playing" ? " playing" : "")} />
+            {currentFullTrack ? (streamMessage || currentFullTrack.providerName) : "Демо-каталог · источник не подключён"}
+          </div>
+          <div className="player-controls">
+            <button className="player-play" onClick={togglePlayback} disabled={!currentFullTrack || streamStatus === "connecting"} aria-label={streamStatus === "playing" ? "Пауза" : "Воспроизвести"}>
+              {streamStatus === "playing" ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
+            </button>
+            <input
+              className="player-progress"
+              type="range"
+              min={0}
+              max={Math.max(1, playbackDuration)}
+              step={0.1}
+              value={Math.min(playbackTime, playbackDuration || 0)}
+              disabled={!currentFullTrack || !Number.isFinite(playbackDuration) || playbackDuration <= 0}
+              onChange={(event) => {
+                const nextTime = Number(event.target.value);
+                if (audioRef.current) audioRef.current.currentTime = nextTime;
+                setPlaybackTime(nextTime);
+              }}
+              aria-label="Позиция воспроизведения"
+            />
+            <span className="player-time">{formatDuration(playbackTime * 1000)}</span>
+          </div>
         </div>
         <div className="player-end">
-          <button onClick={() => addToQueue(selectedTrack, selectedVariant)}><Plus size={16} /> В очередь</button>
-          <button className={queueOpen ? "active" : ""} onClick={() => setQueueOpen((value) => !value)} aria-label="Открыть очередь"><ListMusic size={18} /><span>{queue.length}</span></button>
+          <button onClick={() => currentFullTrack ? addFullTrackToQueue(currentFullTrack) : addToQueue(selectedTrack, selectedVariant)}>
+            <Plus size={16} /> В очередь
+          </button>
+          <button className={queueOpen ? "active" : ""} onClick={() => setQueueOpen((value) => !value)} aria-label="Открыть очередь">
+            <ListMusic size={18} /><span>{queue.length}</span>
+          </button>
         </div>
       </footer>
 
@@ -1092,6 +1155,16 @@ export default function App() {
         <aside className="queue-drawer">
           <div className="queue-drawer-head"><h2>Очередь</h2><button className="icon-button" onClick={() => setQueueOpen(false)} aria-label="Закрыть"><X size={17} /></button></div>
           {queue.length === 0 ? <div className="queue-empty">Очередь пуста</div> : queue.map((item, index) => {
+            if (item.sourceTrack) {
+              const sourceTrack = item.sourceTrack;
+              return (
+                <div className="queue-drawer-row" key={item.trackId + index}>
+                  <button onClick={() => { void playFullTrack(sourceTrack); }}><strong>{sourceTrack.title}</strong><span>{sourceTrack.artist} · {sourceTrack.providerName}</span></button>
+                  <button className="icon-button" onClick={() => setQueue((items) => items.filter((_, itemIndex) => itemIndex !== index))} aria-label="Убрать из очереди"><X size={14} /></button>
+                </div>
+              );
+            }
+
             const track = tracks.find((entry) => entry.id === item.trackId);
             const variant = track?.variants.find((entry) => entry.id === item.variantId);
             if (!track || !variant) return null;
