@@ -6,7 +6,8 @@ export type MusicSourceId =
   | "soundcloud"
   | "opensubsonic"
   | "custom-url"
-  | "catalog-site";
+  | "catalog-site"
+;
 
 export type FullTrackResult = {
   id: string;
@@ -73,6 +74,8 @@ type JamendoTrack = {
   license_ccurl?: string;
   musicinfo?: { tags?: { genres?: string[]; vartags?: string[] } };
 };
+
+
 
 type ArchiveSearchItem = {
   identifier?: string;
@@ -453,6 +456,7 @@ async function searchJamendo(query: string, signal?: AbortSignal): Promise<FullT
     .filter((track): track is FullTrackResult => Boolean(track));
 }
 
+
 function isAllowedArchiveLicense(value: string): boolean {
   const license = value.toLowerCase();
   return license.includes("creativecommons.org/licenses/") ||
@@ -788,6 +792,13 @@ export function getMusicProviders(): ProviderHealth[] {
       configured: true,
       state: "ready",
       detail: "Полные записи с явно указанной CC / public-domain лицензией",
+    },
+    {
+      id: "catalog-site",
+      name: "MP3 / community catalogs",
+      configured: true,
+      state: "ready",
+      detail: "14 priority HTML search adapters · original site player where embedding is allowed",
     },
     {
       id: "custom-url",

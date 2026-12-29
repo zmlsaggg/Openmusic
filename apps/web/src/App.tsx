@@ -24,6 +24,7 @@ import {
   ThumbsDown,
   Trash2,
   Waves,
+  Trophy,
   X,
 } from "lucide-react";
 import { getTasteTags, recommendTracks } from "./recommendations";
@@ -50,7 +51,9 @@ import {
   type ProviderSearchResult,
 } from "./providers";
 import { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
+import { searchCatalogNetwork } from "./catalog/CatalogNetworkSearch";
 import { PopularityEngine } from "./catalog/PopularityEngine";
+import { censorExplicitText, getChartMonthKey, loadLocalFanChart, loadMonthlyFanChart, recordFanChartEvent, type FanChartEntry, type FanChartSnapshot } from "./fanChart";
 import type { ImportedCollection, ImportedTrack, SourceImportInput } from "./catalog/types";
 
 type Variant = {
@@ -90,6 +93,7 @@ type QueueItem = {
 type Page =
   | "discover"
   | "wave"
+  | "charts"
   | "search"
   | "library"
   | "liked"
@@ -216,6 +220,7 @@ const tracks: Track[] = [
 const mainLinks = [
   { label: "Главная", page: "discover" as Page, href: "#/discover", icon: Home },
   { label: "Моя волна", page: "wave" as Page, href: "#/wave", icon: Waves },
+  { label: "Чарт", page: "charts" as Page, href: "#/charts", icon: Trophy },
   { label: "Поиск", page: "search" as Page, href: "#/search", icon: Search },
 ];
 
@@ -256,7 +261,7 @@ function readRoute(): Route {
     }
   }
 
-  if (["wave", "search", "library", "liked", "history", "playlists", "settings", "imports"].includes(page)) {
+  if (["wave", "charts", "search", "library", "liked", "history", "playlists", "settings", "imports"].includes(page)) {
     return { page };
   }
 
@@ -409,7 +414,7 @@ function ProviderTrackRow({ track, active, onPlay, onAdd }: ProviderTrackRowProp
           {track.licenseName ? " · " + track.licenseName : ""}
         </small>
       </div>
-      <span className="full-track-pill">{track.playbackKind === "youtube" ? "VIDEO" : track.playbackKind === "soundcloud" ? "SC" : "FULL"}</span>
+      <span className="full-track-pill">{track.playbackKind === "youtube" ? "VIDEO" : track.playbackKind === "soundcloud" ? "SC" : track.playbackKind === "site" ? "SITE" : "FULL"}</span>
       <span className="provider-track-duration">{formatDuration(track.durationMs)}</span>
       <div className="provider-track-actions">
         <button className="subtle-icon" onClick={() => onPlay(track)} aria-label="Слушать"><Play size={15} fill="currentColor" /></button>
@@ -479,6 +484,8 @@ export default function App() {
   const [providerStartupMs, setProviderStartupMs] = useState<Record<string, number>>(
     () => readStorage("openmusic:provider-startup-ms", {}),
   );
+  const [chartRevision, setChartRevision] = useState(0);
+  const [chartSnapshot, setChartSnapshot] = useState<FanChartSnapshot>(() => loadLocalFanChart());
 
   useEffect(() => {
     const syncRoute = () => setRoute(readRoute());
@@ -500,6 +507,14 @@ export default function App() {
   useEffect(() => writeStorage("openmusic:profile-name", profileName.trim() || "Гость"), [profileName]);
   useEffect(() => writeStorage("openmusic:imported-collections", importedCollections), [importedCollections]);
   useEffect(() => writeStorage("openmusic:imported-local-plays", importedLocalPlays), [importedLocalPlays]);
+
+  useEffect(() => {
+    let active = true;
+    void loadMonthlyFanChart(getChartMonthKey()).then((snapshot) => {
+      if (active) setChartSnapshot(snapshot);
+    });
+    return () => { active = false; };
+  }, [chartRevision, route.page]);
 
   const selectedArtistName = route.page === "artist" ? route.artistName ?? "" : "";
   const importedCatalogTracks = useMemo(() => {
@@ -549,18 +564,25 @@ export default function App() {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setProviderSearchLoading(true);
-      searchFullTrackSources(query, controller.signal)
-        .then((result) => {
-          setProviderResults(result);
+      Promise.all([
+        searchFullTrackSources(query, controller.signal),
+        searchCatalogNetwork(query, catalogAggregatorRef.current, controller.signal),
+      ])
+        .then(([providerResult, catalogResult]) => {
+          const mergedResult: ProviderSearchResult = {
+            tracks: [...providerResult.tracks, ...catalogResult.tracks],
+            failures: [...providerResult.failures, ...catalogResult.failures],
+          };
+          setProviderResults(mergedResult);
           if (autoPlayQueryRef.current === query.trim()) {
             autoPlayQueryRef.current = null;
-            const candidate = findBestTrackMatchForQuery(query, result.tracks);
+            const candidate = findBestTrackMatchForQuery(query, mergedResult.tracks);
             if (candidate) {
-              void playFullTrack(candidate, result.tracks);
+              void playFullTrack(candidate, mergedResult.tracks);
             } else {
               setCurrentFullTrack(null);
               setStreamStatus("error");
-              setStreamMessage("Полная версия не найдена. Подключи YouTube или свой музыкальный сервер в профиле.");
+              setStreamMessage("Полная версия не найдена. Попробуй другое написание или источник.");
             }
           }
         })
@@ -604,6 +626,22 @@ export default function App() {
     [likedIds, recentIds, dislikedIds, playlistTrackIds.join("|")],
   );
 
+  const importedWaveRecommendations = useMemo(() => {
+    const importedPool = importedCatalogTracks.map((track) => ({
+      id: track.id,
+      artist: track.artist,
+      tags: [] as string[],
+      moods: [] as string[],
+      popularity: Math.max(0, Math.min(100, track.totalPopularity)),
+      importedTrack: track,
+    }));
+    return recommendTracks(
+      importedPool,
+      { likedIds, recentIds, dislikedIds },
+      { limit: 8, rotation },
+    ).map((item) => item.track.importedTrack);
+  }, [importedCatalogTracks, likedIds, recentIds, dislikedIds, rotation]);
+
   const filteredTracks = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
     if (!term) return tracks;
@@ -618,6 +656,7 @@ export default function App() {
   const pageTitle = currentPlaylist?.name ?? ({
     discover: "Главная",
     wave: "Моя волна",
+    charts: "Фан-чарт",
     search: "Поиск",
     library: "Моя музыка",
     liked: "Мне нравится",
@@ -638,6 +677,42 @@ export default function App() {
     });
   }
 
+  function recordChartView(track: { title: string; artist: string; artworkUrl?: string }) {
+    void recordFanChartEvent(track, "view").finally(() => setChartRevision((value) => value + 1));
+  }
+
+  function toggleChartEntryLike(entry: FanChartEntry) {
+    const nextLiked = !entry.likedByViewer;
+    void recordFanChartEvent(entry, nextLiked ? "like" : "unlike").finally(() => setChartRevision((value) => value + 1));
+    const matchingDemo = tracks.find((track) =>
+      track.title.toLocaleLowerCase() === entry.title.toLocaleLowerCase() &&
+      track.artist.toLocaleLowerCase() === entry.artist.toLocaleLowerCase(),
+    );
+    const matchingImported = importedCatalogTracks.find((track) =>
+      track.title.toLocaleLowerCase() === entry.title.toLocaleLowerCase() &&
+      track.artist.toLocaleLowerCase() === entry.artist.toLocaleLowerCase(),
+    );
+    const ids = [matchingDemo?.id, matchingImported?.id].filter((id): id is string => Boolean(id));
+    setLikedIds((items) => nextLiked
+      ? [...new Set([...ids, ...items])]
+      : items.filter((id) => !ids.includes(id)));
+  }
+
+  function toggleImportedTrackLike(track: ImportedTrack) {
+    const shouldLike = !likedIds.includes(track.id);
+    setLikedIds((items) => shouldLike
+      ? [track.id, ...items.filter((id) => id !== track.id)]
+      : items.filter((id) => id !== track.id));
+    void recordFanChartEvent(track, shouldLike ? "like" : "unlike").finally(() => setChartRevision((value) => value + 1));
+  }
+
+  function playChartEntry(entry: FanChartEntry) {
+    const queryText = entry.artist + " " + entry.title;
+    autoPlayQueryRef.current = queryText;
+    setQuery(queryText);
+    window.location.hash = "#/search";
+  }
+
   async function playFullTrack(
     track: FullTrackResult,
     availableResults: FullTrackResult[] = providerResults.tracks,
@@ -654,6 +729,7 @@ export default function App() {
       setPlaybackDuration(track.durationMs / 1000);
       setStreamStatus("playing");
       setStreamMessage("Официальный YouTube-плеер · полная версия");
+      recordChartView(track);
       return;
     }
 
@@ -667,6 +743,7 @@ export default function App() {
       setPlaybackDuration(track.durationMs / 1000);
       setStreamStatus("paused");
       setStreamMessage("Оригинальный плеер каталога · нажми Play внутри встроенной страницы");
+      recordChartView(track);
       return;
     }
 
@@ -680,6 +757,7 @@ export default function App() {
       setPlaybackDuration(track.durationMs / 1000);
       setStreamStatus("playing");
       setStreamMessage("Официальный SoundCloud-плеер · full track");
+      recordChartView(track);
       return;
     }
 
@@ -752,6 +830,7 @@ export default function App() {
         setPlaybackDuration(audio.duration || candidate.durationMs / 1000);
         setStreamStatus("playing");
         setStreamMessage(candidate.providerName + " · полный трек");
+        recordChartView(candidate);
         return;
       } catch (error) {
         lastError = error instanceof Error ? error.message : "Не удалось открыть источник";
@@ -956,6 +1035,7 @@ export default function App() {
 
   function countImportedPlay(trackId: string) {
     setImportedLocalPlays((items) => ({ ...items, [trackId]: (items[trackId] ?? 0) + 1 }));
+    setRecentIds((items) => [trackId, ...items.filter((id) => id !== trackId)].slice(0, 80));
   }
 
   async function playImportedTrack(track: ImportedTrack) {
@@ -1096,8 +1176,13 @@ export default function App() {
   }
 
   function toggleLike(trackId: string) {
-    setLikedIds((items) => items.includes(trackId) ? items.filter((id) => id !== trackId) : [trackId, ...items]);
+    const track = tracks.find((item) => item.id === trackId);
+    const shouldLike = !likedIds.includes(trackId);
+    setLikedIds((items) => shouldLike ? [trackId, ...items] : items.filter((id) => id !== trackId));
     setDislikedIds((items) => items.filter((id) => id !== trackId));
+    if (track) {
+      void recordFanChartEvent(track, shouldLike ? "like" : "unlike").finally(() => setChartRevision((value) => value + 1));
+    }
   }
 
   function dislikeTrack(trackId: string) {
@@ -1313,6 +1398,25 @@ export default function App() {
                 <div className="hero-index">01 <span>/</span> 04</div>
               </section>
 
+              {chartSnapshot.entries[0] && (
+                <section className="fan-chart-feature">
+                  <div className="fan-chart-feature-cover">
+                    {chartSnapshot.entries[0].artworkUrl
+                      ? <img src={chartSnapshot.entries[0].artworkUrl} alt="" />
+                      : <AudioLines size={34} />}
+                  </div>
+                  <div className="fan-chart-feature-copy">
+                    <span><Trophy size={13} /> ЛИДЕР МЕСЯЦА</span>
+                    <h2>{censorExplicitText(chartSnapshot.entries[0].title)}</h2>
+                    <p>{censorExplicitText(chartSnapshot.entries[0].artist)}</p>
+                    <small>{chartSnapshot.entries[0].score.toLocaleString("ru-RU")} очков · {chartSnapshot.entries[0].likes} лайков</small>
+                  </div>
+                  <button className="hero-primary" onClick={() => playChartEntry(chartSnapshot.entries[0])}>
+                    <Play size={15} fill="currentColor" /> Слушать
+                  </button>
+                </section>
+              )}
+
               <section className="home-section">
                 <SectionHeading title="Подобрали для тебя" href="#/wave" action="Вся волна" />
                 <div className="shelf">
@@ -1384,6 +1488,96 @@ export default function App() {
               {recommendations.length
                 ? renderTrackRows(recommendations.map((item) => item.track), recommendationReasons)
                 : <div className="empty-state"><Heart size={25} /><strong>В этой подборке пока нет треков</strong><button className="text-button" onClick={() => setMood("")}>Сбросить настроение</button></div>}
+
+              {importedWaveRecommendations.length > 0 && (
+                <section className="home-section imported-wave-section">
+                  <SectionHeading title="Из твоих музыкальных источников" action="Подборка по лайкам и истории" />
+                  <div className="imported-track-list">
+                    {importedWaveRecommendations.map((track) => (
+                      <article className="imported-track-card" key={track.id}>
+                        <div className="imported-track-main">
+                          {track.artworkUrl
+                            ? <img className="imported-track-cover" src={track.artworkUrl} alt="" loading="lazy" />
+                            : <div className="imported-track-cover imported-track-cover-empty"><AudioLines size={22} /></div>}
+                          <div className="imported-track-copy">
+                            <strong>{track.title}</strong>
+                            <span>{track.artist}{track.album ? " · " + track.album : ""}</span>
+                            <small>{track.sources.map((source) => source.label).join(" · ")}</small>
+                          </div>
+                          <button className={"subtle-icon imported-track-like" + (likedIds.includes(track.id) ? " active" : "")}
+                            onClick={() => toggleImportedTrackLike(track)}
+                            aria-label={likedIds.includes(track.id) ? "Убрать лайк" : "Нравится"}>
+                            <Heart size={15} fill={likedIds.includes(track.id) ? "currentColor" : "none"} />
+                          </button>
+                          <button className="primary-button imported-play-button"
+                            onClick={() => { void playImportedTrack(track); }}
+                            disabled={resolvingImportedId === track.id}>
+                            <Play size={14} fill="currentColor" /> {resolvingImportedId === track.id ? "Ищем…" : "Play"}
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+
+          {page === "charts" && (
+            <>
+              <div className="page-intro chart-page-intro">
+                <div>
+                  <h1>Фан-чарт</h1>
+                  <span>{new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(chartSnapshot.monthKey + "-01T00:00:00Z"))} · обновляется каждый месяц</span>
+                </div>
+                <div className={"chart-source-label " + chartSnapshot.source}>
+                  {chartSnapshot.source === "community" ? "Общий чарт OpenMusic" : "Предварительный чарт этого устройства"}
+                </div>
+              </div>
+
+              <div className="chart-rules">
+                <span><strong>1 просмотр</strong> = 1 балл</span>
+                <span><strong>1 лайк</strong> = 5 баллов</span>
+                <span>Один пользователь учитывается один раз на трек за месяц.</span>
+              </div>
+
+              {chartSnapshot.entries.length ? (
+                <div className="fan-chart-list">
+                  {chartSnapshot.entries.map((entry, index) => (
+                    <article className={"fan-chart-row" + (index === 0 ? " leader" : "")} key={entry.id}>
+                      <span className="fan-chart-rank">{String(index + 1).padStart(2, "0")}</span>
+                      {entry.artworkUrl
+                        ? <img className="fan-chart-art" src={entry.artworkUrl} alt="" loading="lazy" />
+                        : <div className="fan-chart-art fan-chart-art-empty"><AudioLines size={20} /></div>}
+                      <button className="fan-chart-track" onClick={() => playChartEntry(entry)}>
+                        <strong>{censorExplicitText(entry.title)}</strong>
+                        <span>{censorExplicitText(entry.artist)}</span>
+                      </button>
+                      <div className="fan-chart-stats">
+                        <strong>{entry.score.toLocaleString("ru-RU")}</strong>
+                        <span>{entry.views.toLocaleString("ru-RU")} просм. · {entry.likes.toLocaleString("ru-RU")} лайков</span>
+                      </div>
+                      <button className={"fan-chart-like" + (entry.likedByViewer ? " active" : "")}
+                        onClick={() => toggleChartEntryLike(entry)}
+                        aria-label={entry.likedByViewer ? "Убрать лайк" : "Нравится"}>
+                        <Heart size={16} fill={entry.likedByViewer ? "currentColor" : "none"} />
+                      </button>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty-state chart-empty-state">
+                  <Trophy size={28} />
+                  <strong>Чарт этого месяца пока пуст</strong>
+                  <span>Слушай треки и поддерживай любимые лайками — рейтинг соберётся из активности слушателей.</span>
+                </div>
+              )}
+
+              <p className="chart-footnote">
+                {chartSnapshot.source === "community"
+                  ? "Это общий месячный рейтинг OpenMusic. Для нового месяца начинается новый рейтинг, история предыдущих месяцев остаётся в базе."
+                  : "Сейчас показана локальная демонстрация. Для общего рейтинга между пользователями нужно подключить Cloudflare D1 — инструкция находится в docs/fan-chart.md."}
+              </p>
             </>
           )}
 
@@ -1628,6 +1822,7 @@ export default function App() {
                               <small>{track.sources.map((source) => source.label).join(" · ")}</small>
                             </div>
                             <div className="imported-track-stat"><strong>{Math.round(track.totalPopularity)}</strong><small>score</small></div>
+                            <button className={"subtle-icon imported-track-like" + (likedIds.includes(track.id) ? " active" : "")} onClick={() => toggleImportedTrackLike(track)} aria-label={likedIds.includes(track.id) ? "Убрать лайк" : "Нравится"}><Heart size={15} fill={likedIds.includes(track.id) ? "currentColor" : "none"} /></button>
                             <button className="primary-button imported-play-button" onClick={() => { void playImportedTrack(track); }} disabled={resolvingImportedId === track.id}>
                               <Play size={14} fill="currentColor" /> {resolvingImportedId === track.id ? "Ищем…" : "Play"}
                             </button>
@@ -1680,7 +1875,8 @@ export default function App() {
                           <strong>{track.title}</strong><span>{track.artist}</span>
                           <small>{track.sources.map((source) => source.label).join(" · ")}</small>
                         </div>
-                        <button className="primary-button imported-play-button" onClick={() => { void playImportedTrack(track); }} disabled={resolvingImportedId === track.id}>
+                        <button className={"subtle-icon imported-track-like" + (likedIds.includes(track.id) ? " active" : "")} onClick={() => toggleImportedTrackLike(track)} aria-label={likedIds.includes(track.id) ? "Убрать лайк" : "Нравится"}><Heart size={15} fill={likedIds.includes(track.id) ? "currentColor" : "none"} /></button>
+                            <button className="primary-button imported-play-button" onClick={() => { void playImportedTrack(track); }} disabled={resolvingImportedId === track.id}>
                           <Play size={14} fill="currentColor" /> {resolvingImportedId === track.id ? "Ищем…" : "Play"}
                         </button>
                       </div>
@@ -1989,6 +2185,7 @@ export default function App() {
         {[
           { label: "Главная", page: "discover" as Page, href: "#/discover", icon: Home },
           { label: "Волна", page: "wave" as Page, href: "#/wave", icon: Waves },
+          { label: "Чарт", page: "charts" as Page, href: "#/charts", icon: Trophy },
           { label: "Поиск", page: "search" as Page, href: "#/search", icon: Search },
           { label: "Музыка", page: "library" as Page, href: "#/library", icon: Library },
           { label: "Любимое", page: "liked" as Page, href: "#/liked", icon: Heart },

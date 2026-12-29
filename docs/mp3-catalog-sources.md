@@ -1,23 +1,38 @@
-# MP3 catalog adapters
+# Music catalog network
 
-OpenMusic recognizes four public catalog domains as distinct metadata sources:
+OpenMusic registers 32 independent catalogue candidates. The registry is in `apps/web/src/catalog/sources/Mp3CatalogSiteSource.ts`.
 
-- MP3Party — https://mp3party.net/
-- VipMuz — https://vipmuz.net/
-- VipMuzic — https://vipmuzic.ru/
-- MuzSky — https://muzsky.net/
+## Registered sources
 
-## Import workflow
+**User-provided:** MP3Party (`mp3party.net`), VipMuz.net (`vipmuz.net`), VipMuzic (`vipmuzic.ru`), MuzSky (`muzsky.net`).
 
-1. Open a public catalog/search/category page in a browser.
-2. Save the page as HTML (complete page, not plain text).
-3. In OpenMusic → Перенос музыки, choose HTML import and upload the saved page.
-4. Paste the original page URL into the source-page URL field so relative links and artwork resolve correctly.
+**Priority search batch:** Muzfrog (`one.muzfrog.com`), Muzbab (`one.muzbab.net`), MP3teka (`mp3teka.com`), Soundtivo (`soundtivo.com`), Audset (`audset.ru`), TuneMir (`tunemir.com`), Hitmo (`hitmo.club`), MuzFine (`muzfine.net`), ZZZ.fm (`zzz.fm`), Zunor (`zunor.net`).
 
-The adapters parse common card selectors, data attributes, Schema.org JSON-LD and OpenGraph metadata. Track identity is normalized by artist + title, so duplicate entries from multiple catalogs merge while preserving each source link.
+**Additional candidates:** Zvyki (`zvyki.com`), SoundLoud (`soundloud.net`), MuzPops (`muzpops.net`), MUZ-TOP (`muz-top.me`), TreKua (`trekua.com`), MUZ.MOSCOW (`muz.moscow`), Minatrix (`minatrix.fm`), EZOV (`ezov.net`), MuzReload (`muzreload.com`).
 
-## Browser limitations
+**Independent, creator and DJ libraries:** Rivrox (`rivrox.com`), Mixfolder (`mixfolder.com`), Showbiza (`showbiza.com`), Audiomack (`audiomack.com`), HearThis (`hearthis.at`), Mixcloud (`mixcloud.com`), HasenChat Music (`hasenchat.com`), THE WAVE (`thewave-music.com`), Dogmazic (`dogmazic.net`).
 
-These sites do not provide a documented public catalog API. Direct browser-side crawling is not reliable because cross-origin requests may be blocked by CORS, anti-bot pages or regional access rules. OpenMusic therefore does not pretend a URL-only import is a successful crawl: it asks for a saved HTML snapshot when direct access is blocked. No third-party CORS proxy is silently used.
+Registry membership means OpenMusic can recognize/import that site's HTML snapshot and resolve original track links. It does not assert that all sites have a stable API, allow automation, permit embedding or expose the same catalogue in every country.
 
-The adapters collect catalog metadata and link back to the original page. They do not extract hidden media URLs, bypass download controls, or mirror copyrighted MP3 files. Audio playback is resolved through the app's supported official/licensed providers or the original catalog page.
+## Automatic search
+
+The first priority batch (the four user-provided sites plus the ten priority sites) has a Cloudflare Pages Function at `/api/catalog-search`. It fetches the site's public homepage, discovers a same-origin HTML search form and submits the search query. Before the search request it checks `robots.txt` for the actual search path. It skips sources that disallow crawling, fail the robots check, return an anti-bot/HTTP error, have no discoverable search form, or redirect away from their own host. No cookies, login, proxy rotation, CAPTCHA solving or anti-bot bypass is used.
+
+The client parses the returned HTML using each site's adapter, deduplicates by artist/title and creates a result that plays through the **original track page inside OpenMusic**. The source site must permit iframe embedding and may require its own Play button. If it blocks iframe embedding or requires a separate login, OpenMusic cannot force playback. This is a page-player fallback, not a direct MP3 stream.
+
+The remaining registered candidates are ready for local HTML import and adapter-specific search work; they are not all part of the automatic server-side query batch yet. Site markup, search forms, robots rules, geoblocks and terms change over time, so the search endpoint reports per-source failures rather than pretending all providers work.
+
+## HTML import
+
+1. Open a public catalogue/search/category page.
+2. Save the page as complete HTML.
+3. In OpenMusic → Перенос музыки, choose HTML import and upload the file.
+4. Add the original page URL so relative links and artwork resolve.
+
+The adapters parse common track/song cards, data attributes, Schema.org JSON-LD and OpenGraph metadata. Duplicate entries are merged by normalized artist + title. When browser-side URL fetching is blocked by CORS, the HTML-file workflow remains available.
+
+## Playback and rights
+
+OpenMusic never treats a title/card as a confirmed audio stream. Results are distinguished as either direct licensed audio (for example, Free To Use), official provider embeds (SoundCloud/YouTube), or an original catalogue page whose player must be allowed to embed. A successful iframe load is not proof of an ad-free stream: source sites may display their own ads.
+
+No hidden media URLs are extracted, download restrictions bypassed, DRM circumvented or copyrighted MP3 files mirrored. Non-commercial use alone does not grant audio rights. For every external site, actual playback depends on its terms, embed policy, region and current availability.
