@@ -849,6 +849,35 @@ function fold(value: string): string {
     .replace(/\s+/g, " ");
 }
 
+export function findBestTrackMatchForQuery(
+  query: string,
+  results: FullTrackResult[],
+): FullTrackResult | null {
+  const queryTerms = fold(query).split(" ").filter((term) => term.length >= 2);
+  if (!queryTerms.length) return null;
+
+  const ranked = results.map((track) => {
+    const title = fold(track.title);
+    const artist = fold(track.artist);
+    const combined = title + " " + artist + " " + fold(track.album ?? "");
+    const matched = queryTerms.filter((term) => combined.includes(term));
+    const titleMatches = queryTerms.filter((term) => title.includes(term)).length;
+    const artistMatches = queryTerms.filter((term) => artist.includes(term)).length;
+    const score = matched.length / queryTerms.length;
+    return { track, score, titleMatches, artistMatches, matched: matched.length };
+  });
+
+  ranked.sort((first, second) =>
+    second.score - first.score ||
+    second.titleMatches - first.titleMatches ||
+    second.artistMatches - first.artistMatches,
+  );
+
+  const best = ranked[0];
+  if (!best || best.score < 0.8 || best.titleMatches === 0) return null;
+  return best.track;
+}
+
 export function getEquivalentFullTrackCandidates(
   selected: FullTrackResult,
   results: FullTrackResult[],
