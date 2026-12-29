@@ -6,7 +6,7 @@ OpenMusic is a modern, multiplatform music discovery client. Search once and com
 
 ## Project status
 
-The initial React/Vite client lives in `apps/web`. It is a front-end prototype powered by clearly labelled demo data. No real provider, catalogue database or audio stream is connected yet.
+The React/Vite client lives in `apps/web` and is packaged as a native Windows desktop app with Tauri 2. The current UI is powered by clearly labelled demo data; no real provider, catalogue database or audio stream is connected yet.
 
 ## Start locally
 
@@ -39,8 +39,8 @@ npm run build
 ## Planned stack
 
 - React + TypeScript + Vite for the shared client.
-- PWA for browser and mobile-web access.
-- Tauri 2 desktop shell and Capacitor mobile shell after the web MVP.
+- Tauri 2 desktop shell for Windows (NSIS `.exe` installer); macOS and Linux packaging can be added next.
+- PWA for browser access; mobile packaging remains a later milestone.
 - Fastify + PostgreSQL for the catalogue API and metadata index.
 - Separate provider adapters and scheduled indexing workers.
 
@@ -59,13 +59,27 @@ Yandex Music may be an optional provider or fallback for authorized metadata/pla
 
 See [docs/architecture.md](docs/architecture.md) and [docs/provider-policy.md](docs/provider-policy.md).
 
+## Windows desktop app
+
+The desktop app is built with Tauri 2 and uses the system WebView2 runtime. On Windows 10/11 it is distributed as a normal NSIS `.exe` setup installer (current-user installation, no admin rights required by the installer mode).
+
+Run locally:
+
+```bash
+npm install
+npm run desktop:dev
+```
+
+Build the installer on Windows:
+
+```bash
+npm run desktop:build
+```
+
+The installer is produced under `apps/web/src-tauri/target/release/bundle/nsis/`.
+
 ## Releases
 
-Pushing a version tag such as `v0.1.1` automatically runs the release workflow:
-it type-checks the client, builds the production web bundle, publishes a GitHub Release,
-and attaches the deployable web ZIP plus a SHA-256 checksum.
+GitHub Releases publish a Windows setup executable, not a web ZIP. Push a version tag such as `v0.1.2`, or open **Actions → Release → Run workflow** and enter the version. The workflow builds the Tauri app on a Windows runner and attaches the NSIS `.exe` installer.
 
-The first release, `v0.1.0`, is published. To publish a release manually,
-open **Actions → Release → Run workflow**, enter the next version (currently
-`v0.1.1`) and select `main`. The workflow creates the tag if needed and
-publishes the release. Alternatively, push a `v*` tag to publish automatically.
+The old `v0.1.0` release is the original web prototype. The first desktop installer is being published as `v0.1.1`.
