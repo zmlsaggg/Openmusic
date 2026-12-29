@@ -1,0 +1,13 @@
+{
+  "name": "openmusic",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A multi-source music discovery and playback client.",
+  "workspaces": ["apps/*", "packages/*"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "npm run dev --workspace @openmusic/web",
+    "build": "npm run build --workspace @openmusic/web",
+    "typecheck": "npm run typecheck --workspace @openmusic/web"
+  }
+}
