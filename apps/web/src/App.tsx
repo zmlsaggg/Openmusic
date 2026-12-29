@@ -1281,6 +1281,18 @@ export default function App() {
                 </div>
 
                 <div className="settings-subsection">
+                  <div className="settings-subhead"><AudioLines size={17} /><div><strong>SoundCloud · полный каталог</strong><span>Поиск только треков со статусом playable, воспроизведение через официальный SoundCloud Widget</span></div></div>
+                  <form className="settings-inline-form" onSubmit={configureSoundCloud}>
+                    <label className="settings-field">
+                      <span>SoundCloud OAuth access token</span>
+                      <input type="password" autoComplete="off" value={soundCloudTokenInput} onChange={(event) => setSoundCloudTokenInput(event.target.value)} placeholder={soundCloudConfigured ? "Токен подключён на эту сессию" : "Вставь access token"} />
+                    </label>
+                    <button className="primary-button" type="submit" disabled={!soundCloudTokenInput.trim()}>Подключить</button>
+                  </form>
+                  <p className="settings-note">Нужен токен приложения SoundCloud Developer. Создай приложение на <a href="https://developers.soundcloud.com/" target="_blank" rel="noreferrer">SoundCloud Developers</a>, получи OAuth token через официальный поток. Токен хранится только в текущей сессии; срок жизни access token около часа. SoundCloud возвращает статус playable/preview/blocked — OpenMusic показывает только playable, а проигрывание идёт через официальный виджет с автором и ссылкой на оригинал.</p>
+                </div>
+
+                <div className="settings-subsection">
                   <div className="settings-subhead"><AudioLines size={17} /><div><strong>Jamendo</strong><span>Лицензированная независимая музыка</span></div></div>
                   <form className="settings-inline-form" onSubmit={configureJamendo}>
                     <label className="settings-field">
@@ -1367,6 +1379,27 @@ export default function App() {
             allowFullScreen
           />
           <a href={youtubeTrack.sourceUrl} target="_blank" rel="noreferrer">Открыть на YouTube <ExternalLink size={12} /></a>
+        </aside>
+      )}
+
+      {soundCloudTrack && (
+        <aside className="youtube-player-dock soundcloud-player-dock" aria-label="Официальный SoundCloud-плеер">
+          <div className="youtube-player-head">
+            <div><strong>{soundCloudTrack.title}</strong><span>{soundCloudTrack.artist} · SoundCloud full track</span></div>
+            <button className="icon-button" onClick={() => {
+              setSoundCloudTrack(null);
+              setCurrentFullTrack((current) => current?.providerId === "soundcloud" ? null : current);
+              setStreamStatus("idle");
+              setStreamMessage("");
+            }} aria-label="Закрыть SoundCloud-плеер"><X size={16} /></button>
+          </div>
+          <iframe
+            src={"https://w.soundcloud.com/player/?url=" + encodeURIComponent(soundCloudTrack.sourceUrl) + "&auto_play=true&hide_related=true&show_comments=false&show_user=true&show_reposts=false&visual=true"}
+            title={soundCloudTrack.title + " — " + soundCloudTrack.artist}
+            allow="autoplay"
+            referrerPolicy="strict-origin-when-cross-origin"
+          />
+          <a href={soundCloudTrack.sourceUrl} target="_blank" rel="noreferrer">Открыть оригинал на SoundCloud <ExternalLink size={12} /></a>
         </aside>
       )}
 
