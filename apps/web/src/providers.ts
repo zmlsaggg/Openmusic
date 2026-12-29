@@ -294,7 +294,7 @@ async function searchInternetArchive(query: string, signal?: AbortSignal): Promi
   const safeQuery = query.replace(/[()+\[\]{}"]/g, " ").replace(/\s+/g, " ").trim();
   url.searchParams.set(
     "q",
-    'mediatype:audio AND licenseurl:http*creativecommons.org/licenses/* AND title:"' + safeQuery + '"',
+    '(mediatype:audio AND (licenseurl:http*creativecommons.org/licenses/* OR licenseurl:http*creativecommons.org/publicdomain/*)) AND title:"' + safeQuery + '"',
   );
   url.searchParams.append("fl[]", "identifier");
   url.searchParams.append("fl[]", "title");
