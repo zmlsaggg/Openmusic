@@ -165,14 +165,14 @@ export const onRequest = async ({ request }: { request: Request }): Promise<Resp
     } catch {
       return json({ sourceId, error: "Не удалось проверить robots.txt; источник пропущен." }, 503);
     }
-    if (!robotsAllows(robotsText, "/")) {
-      return json({ sourceId, error: "Поиск запрещён правилами robots.txt этого сайта." }, 403);
-    }
-
     const home = await readText(site.origin + "/");
     const form = buildFormRequest(home.text, site.origin + "/", query);
     if (!form) {
       return json({ sourceId, error: "Не удалось обнаружить доступную HTML-форму поиска на сайте." }, 422);
+    }
+    const searchPath = new URL(form.url).pathname;
+    if (!robotsAllows(robotsText, searchPath)) {
+      return json({ sourceId, error: "Путь поиска запрещён правилами robots.txt этого сайта." }, 403);
     }
     const search = await readText(form.url, form.init);
     const pageUrl = search.response.url || form.url;
