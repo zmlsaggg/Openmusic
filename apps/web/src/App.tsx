@@ -626,6 +626,22 @@ export default function App() {
     [likedIds, recentIds, dislikedIds, playlistTrackIds.join("|")],
   );
 
+  const importedWaveRecommendations = useMemo(() => {
+    const importedPool = importedCatalogTracks.map((track) => ({
+      id: track.id,
+      artist: track.artist,
+      tags: [] as string[],
+      moods: [] as string[],
+      popularity: Math.max(0, Math.min(100, track.totalPopularity)),
+      importedTrack: track,
+    }));
+    return recommendTracks(
+      importedPool,
+      { likedIds, recentIds, dislikedIds },
+      { limit: 8, rotation },
+    ).map((item) => item.track.importedTrack);
+  }, [importedCatalogTracks, likedIds, recentIds, dislikedIds, rotation]);
+
   const filteredTracks = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
     if (!term) return tracks;
@@ -1019,6 +1035,7 @@ export default function App() {
 
   function countImportedPlay(trackId: string) {
     setImportedLocalPlays((items) => ({ ...items, [trackId]: (items[trackId] ?? 0) + 1 }));
+    setRecentIds((items) => [trackId, ...items.filter((id) => id !== trackId)].slice(0, 80));
   }
 
   async function playImportedTrack(track: ImportedTrack) {
@@ -1471,6 +1488,38 @@ export default function App() {
               {recommendations.length
                 ? renderTrackRows(recommendations.map((item) => item.track), recommendationReasons)
                 : <div className="empty-state"><Heart size={25} /><strong>В этой подборке пока нет треков</strong><button className="text-button" onClick={() => setMood("")}>Сбросить настроение</button></div>}
+
+              {importedWaveRecommendations.length > 0 && (
+                <section className="home-section imported-wave-section">
+                  <SectionHeading title="Из твоих музыкальных источников" action="Подборка по лайкам и истории" />
+                  <div className="imported-track-list">
+                    {importedWaveRecommendations.map((track) => (
+                      <article className="imported-track-card" key={track.id}>
+                        <div className="imported-track-main">
+                          {track.artworkUrl
+                            ? <img className="imported-track-cover" src={track.artworkUrl} alt="" loading="lazy" />
+                            : <div className="imported-track-cover imported-track-cover-empty"><AudioLines size={22} /></div>}
+                          <div className="imported-track-copy">
+                            <strong>{track.title}</strong>
+                            <span>{track.artist}{track.album ? " · " + track.album : ""}</span>
+                            <small>{track.sources.map((source) => source.label).join(" · ")}</small>
+                          </div>
+                          <button className={"subtle-icon imported-track-like" + (likedIds.includes(track.id) ? " active" : "")}
+                            onClick={() => toggleImportedTrackLike(track)}
+                            aria-label={likedIds.includes(track.id) ? "Убрать лайк" : "Нравится"}>
+                            <Heart size={15} fill={likedIds.includes(track.id) ? "currentColor" : "none"} />
+                          </button>
+                          <button className="primary-button imported-play-button"
+                            onClick={() => { void playImportedTrack(track); }}
+                            disabled={resolvingImportedId === track.id}>
+                            <Play size={14} fill="currentColor" /> {resolvingImportedId === track.id ? "Ищем…" : "Play"}
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              )}
             </>
           )}
 
