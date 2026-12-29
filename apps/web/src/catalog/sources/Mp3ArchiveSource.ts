@@ -74,9 +74,11 @@ export class Mp3ArchiveSource implements IMetadataSource {
   readonly label = "Music archive HTML metadata";
 
   canHandle(input: SourceImportInput): boolean {
-    return input.kind === "html" ||
-      (input.kind === "file" && /\.html?$/i.test(input.fileName ?? "")) ||
-      (input.kind === "text" && input.value.includes("data-track"));
+    const htmlInput = input.kind === "html" || (input.kind === "file" && /\.html?$/i.test(input.fileName ?? ""));
+    const identity = (input.sourceUrl ?? input.fileName ?? "").toLocaleLowerCase();
+    return (htmlInput && /(?:data-track|data-song-title|track-card|song-item)/i.test(input.value)) ||
+      (input.kind === "text" && /data-track|data-song-title/i.test(input.value)) ||
+      (/(?:mp3party|vipmuz|muzsky)/i.test(identity) && /(?:track|song|music)/i.test(input.value));
   }
 
   async import(input: SourceImportInput, _context: SourceImportContext): Promise<SourceImportResult> {
