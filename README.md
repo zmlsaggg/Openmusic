@@ -2,86 +2,96 @@
 
 **One search. Many versions. Multiple sources.**
 
-OpenMusic is a modern, multiplatform music discovery client. Search once and compare available versions of a recording across independent sources: original releases, remasters, live recordings, acoustic versions, remixes and covers.
+OpenMusic is a music discovery and playback client. Search the local demo catalogue and supported external catalogs, compare available recordings, and play full-length streams directly from their providers.
 
-## Project status
+## Current status
 
-The React/Vite client lives in `apps/web` and is packaged as a native Windows desktop app with Tauri 2. The current UI is powered by clearly labelled demo data; no real provider, catalogue database or audio stream is connected yet.
+- The React/Vite client and Tauri 2 Windows desktop shell are implemented.
+- Live full-track search is connected to Audius and Internet Archive.
+- Jamendo can be enabled with a personal API Client ID.
+- Local demo tracks, likes, history, recommendations and playlists remain available.
+- OpenMusic does not host, proxy, mirror, download or cache provider audio.
 
 ## Start locally
 
-1. Clone the repository.
-2. Use Node.js 22 or newer.
+Use Node.js 22 or newer:
 
-```bash
+\`\`\`bash
 git clone https://github.com/zmlsaggg/Openmusic.git
 cd Openmusic
 npm install
 npm run dev
-```
+\`\`\`
 
 Build and type-check:
 
-```bash
+\`\`\`bash
 npm run typecheck
 npm run build
-```
+\`\`\`
 
-## Product direction
+## Music sources
 
-- **Multi-source first:** no single streaming service owns the catalogue.
-- **One search, many versions:** group alternate editions and recordings of the same composition.
-- **Metadata before media:** index metadata and source references; do not mirror audio by default.
-- **Honest availability:** distinguish playable streams, previews, external links and unavailable items.
-- **Multiplatform:** web/PWA first, then desktop and mobile shells.
-- **Provider-based:** add sources through isolated adapters with declared capabilities and restrictions.
+| Source | Full-length playback | Setup |
+| --- | --- | --- |
+| Audius | Yes, for tracks marked streamable by the official API | Works without a key for read-only search |
+| Internet Archive | Yes, only for files attached to items with an explicit Creative Commons or public-domain licence | No key |
+| Jamendo | Yes, using the official audio stream field and the track's licence metadata | Add a Jamendo API Client ID in Search → Sources, or set VITE_JAMENDO_CLIENT_ID |
 
-## Planned stack
+Jamendo's API terms currently limit free API use to non-commercial applications. Contact Jamendo for a commercial licence before monetising OpenMusic. Jamendo content is used according to each track's Creative Commons licence; the app does not offer downloads or offline caching.
 
-- React + TypeScript + Vite for the shared client.
-- Tauri 2 desktop shell for Windows (NSIS `.exe` installer); macOS and Linux packaging can be added next.
-- PWA for browser access; mobile packaging remains a later milestone.
-- Fastify + PostgreSQL for the catalogue API and metadata index.
-- Separate provider adapters and scheduled indexing workers.
+Create apps/web/.env.local when you prefer build-time configuration:
 
-## Yandex Music
+\`\`\`dotenv
+VITE_JAMENDO_CLIENT_ID=your_client_id
+\`\`\`
 
-Yandex Music may be an optional provider or fallback for authorized metadata/playback routes. It will not be the master catalogue or the source of truth. OpenMusic will not bypass subscriptions, DRM, authentication or regional restrictions.
+The Client ID can also be entered directly in the in-app source panel and is stored locally on that device.
 
-## Milestones
+### Source fallback
 
-1. Responsive music-client UI and shared player state.
-2. Provider SDK and source capability contract.
-3. First permitted metadata and playback sources.
-4. Canonical catalogue, track-variant grouping and deduplication.
-5. Queue, resilient playback and source fallback.
-6. PWA, desktop and mobile packaging.
+Search requests run against the enabled sources in parallel. When two providers return the same recording, OpenMusic keeps the equivalent full-track variants together. If a selected stream fails to start or does not reach playback within 12 seconds, the player tries the matching track from another provider. A later stream error also triggers a fallback when an equivalent result is available.
 
-See [docs/architecture.md](docs/architecture.md) and [docs/provider-policy.md](docs/provider-policy.md).
+Startup time is learned from real playback starts for providers where this measurement is permitted. There are no synthetic ping loops. Audius's API terms prohibit using its API to monitor service availability or performance, so OpenMusic does not run Audius health probes or build a latency score for Audius. Actual playback errors still trigger fallback.
+
+Fallback only happens between confidently matched recordings (title, artist and duration); it never silently substitutes a different song.
+
+### Sources not integrated
+
+Zaycev.Net is not accessed through reverse-engineered mobile-app endpoints or scraped pages. Its published site rules restrict automated extraction when the site does not explicitly provide that access method. A documented integration agreement/API would be needed before adding it as an in-app provider.
+
+SoundCloud and other services can be added through the provider adapter interface when their official API access and full-track playback permissions are available for this application.
+
+## Recommendations
+
+The local recommendation engine considers likes, recent selections, playlist additions, genre and mood metadata, and explicit "not for me" feedback. It operates on the available catalogue; it is not a server-side machine-learning model.
 
 ## Windows desktop app
 
-The desktop app is built with Tauri 2 and uses the system WebView2 runtime. On Windows 10/11 it is distributed as a normal NSIS `.exe` setup installer (current-user installation, no admin rights required by the installer mode).
+OpenMusic uses Tauri 2 and the system WebView2 runtime. Windows builds are distributed as an NSIS setup EXE (current-user installation).
 
-**[Download OpenMusic for Windows — v0.1.1 (.exe)](https://github.com/zmlsaggg/Openmusic/releases/download/v0.1.1/OpenMusic-0.1.1-windows-x64-setup.exe)**
+**[Download OpenMusic for Windows — v0.1.2](https://github.com/zmlsaggg/Openmusic/releases/download/v0.1.2/OpenMusic-0.1.2-windows-x64-setup.exe)**
 
-Run locally:
+Run the desktop app locally:
 
-```bash
+\`\`\`bash
 npm install
 npm run desktop:dev
-```
+\`\`\`
 
-Build the installer on Windows:
+Build locally on Windows:
 
-```bash
+\`\`\`bash
 npm run desktop:build
-```
+\`\`\`
 
-The installer is produced under `apps/web/src-tauri/target/release/bundle/nsis/`.
+The installer is produced under apps/web/src-tauri/target/release/bundle/nsis/.
 
 ## Releases
 
-GitHub Releases publish a Windows setup executable, not a web ZIP. Push a version tag such as `v0.1.2`, or open **Actions → Release → Run workflow** and enter the version. The workflow builds the Tauri app on a Windows runner and attaches the NSIS `.exe` installer.
+GitHub Actions builds the Windows installer when a version tag such as v0.1.2 is pushed, when a publish/** release branch is pushed, or when the Release workflow is started manually. Ordinary pushes to main do not trigger the release workflow.
 
-The first Windows desktop installer is published as `v0.1.1`.
+## Architecture and policy
+
+- [Architecture](docs/architecture.md)
+- [Provider and content policy](docs/provider-policy.md)
