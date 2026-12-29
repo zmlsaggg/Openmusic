@@ -1318,6 +1318,28 @@ export default function App() {
         </div>
       </main>
 
+      {youtubeTrack && youtubeTrack.youtubeVideoId && (
+        <aside className="youtube-player-dock" aria-label="Официальный YouTube-плеер">
+          <div className="youtube-player-head">
+            <div><strong>{youtubeTrack.title}</strong><span>{youtubeTrack.artist} · полный ролик с YouTube</span></div>
+            <button className="icon-button" onClick={() => {
+              setYoutubeTrack(null);
+              setCurrentFullTrack((current) => current?.providerId === "youtube" ? null : current);
+              setStreamStatus("idle");
+              setStreamMessage("");
+            }} aria-label="Закрыть видеоплеер"><X size={16} /></button>
+          </div>
+          <iframe
+            src={"https://www.youtube-nocookie.com/embed/" + encodeURIComponent(youtubeTrack.youtubeVideoId) + "?autoplay=1&playsinline=1&rel=0"}
+            title={youtubeTrack.title + " — " + youtubeTrack.artist}
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            referrerPolicy="strict-origin-when-cross-origin"
+            allowFullScreen
+          />
+          <a href={youtubeTrack.sourceUrl} target="_blank" rel="noreferrer">Открыть на YouTube <ExternalLink size={12} /></a>
+        </aside>
+      )}
+
       <audio
         ref={audioRef}
         preload="none"
@@ -1331,7 +1353,7 @@ export default function App() {
         }}
         onEnded={() => setStreamStatus("paused")}
         onError={() => {
-          if (streamStatus !== "playing" || !currentFullTrack) return;
+          if (streamStatus !== "playing" || !currentFullTrack || currentFullTrack.playbackKind === "youtube") return;
           const failedProvider = currentFullTrack.providerId;
           const fallback = getEquivalentFullTrackCandidates(currentFullTrack, providerResults.tracks)
             .find((candidate) => candidate.providerId !== failedProvider);
@@ -1368,7 +1390,7 @@ export default function App() {
             {currentFullTrack ? (streamMessage || currentFullTrack.providerName) : (streamStatus === "error" ? streamMessage : "Нажми на трек — ищем полную версию в источниках")}
           </div>
           <div className="player-controls">
-            <button className="player-play" onClick={togglePlayback} disabled={!currentFullTrack || streamStatus === "connecting"} aria-label={streamStatus === "playing" ? "Пауза" : "Воспроизвести"}>
+            <button className="player-play" onClick={togglePlayback} disabled={!currentFullTrack || currentFullTrack.playbackKind === "youtube" || streamStatus === "connecting"} aria-label={streamStatus === "playing" ? "Пауза" : "Воспроизвести"}>
               {streamStatus === "playing" ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
             </button>
             <input
