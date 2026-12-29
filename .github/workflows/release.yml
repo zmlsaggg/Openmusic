@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag to create (for example v0.1.0)"
+        required: true
+        default: "v0.1.0"
+        type: string
+      target_commitish:
+        description: "Branch or commit to release"
+        required: true
+        default: "main"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_commitish || github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Type-check
+        run: npm run typecheck
+
+      - name: Build production web client
+        run: npm run build
+
+      - name: Package web release
+        env:
+          RELEASE_TAG: ${{ inputs.tag_name || github.ref_name }}
+        run: |
+          mkdir -p release
+          (cd apps/web/dist && zip -qr "$GITHUB_WORKSPACE/release/OpenMusic-web-${RELEASE_TAG}.zip" .)
+          sha256sum "release/OpenMusic-web-${RELEASE_TAG}.zip" > "release/OpenMusic-web-${RELEASE_TAG}.zip.sha256"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag_name || github.ref_name }}
+          target_commitish: ${{ inputs.target_commitish || github.sha }}
+          name: OpenMusic ${{ inputs.tag_name || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release/OpenMusic-web-${{ inputs.tag_name || github.ref_name }}.zip
+            release/OpenMusic-web-${{ inputs.tag_name || github.ref_name }}.zip.sha256
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
