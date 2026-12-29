@@ -25,10 +25,10 @@ export class AudioComMdundoSource implements IMetadataSource {
   }
 
   async import(input: SourceImportInput, _context: SourceImportContext): Promise<SourceImportResult> {
-    const platform = detectPlatform(input.fileName);
-    const parsed = parseMusicHtml(input.value);
+    const platform = detectPlatform(input.sourceUrl ?? input.fileName);
+    const parsed = parseMusicHtml(input.value, input.sourceUrl);
     const doc = new DOMParser().parseFromString(input.value, "text/html");
-    const sourceUrl = safeHttpUrl(doc.querySelector('link[rel="canonical"]')?.getAttribute("href"));
+    const sourceUrl = safeHttpUrl(input.sourceUrl) ?? safeHttpUrl(doc.querySelector('link[rel="canonical"]')?.getAttribute("href"));
     const artist = doc.querySelector('[itemprop="name"][itemtype*="MusicGroup"], .artist-name, [data-artist-name]')?.textContent?.trim() ??
       doc.querySelector('meta[name="author"]')?.getAttribute("content")?.trim();
 
