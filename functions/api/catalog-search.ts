@@ -1,0 +1,186 @@
+type CatalogSite = { id: string; origin: string; host: string };
+
+const SITES: CatalogSite[] = [
+  { id: "mp3party", origin: "https://mp3party.net", host: "mp3party.net" },
+  { id: "vipmuz-net", origin: "https://vipmuz.net", host: "vipmuz.net" },
+  { id: "vipmuzic", origin: "https://vipmuzic.ru", host: "vipmuzic.ru" },
+  { id: "muzsky", origin: "https://muzsky.net", host: "muzsky.net" },
+  { id: "muzfrog", origin: "https://one.muzfrog.com", host: "muzfrog.com" },
+  { id: "muzbab", origin: "https://one.muzbab.net", host: "muzbab.net" },
+  { id: "mp3teka", origin: "https://mp3teka.com", host: "mp3teka.com" },
+  { id: "soundtivo", origin: "https://soundtivo.com", host: "soundtivo.com" },
+  { id: "audset", origin: "https://audset.ru", host: "audset.ru" },
+  { id: "tunemir", origin: "https://tunemir.com", host: "tunemir.com" },
+  { id: "hitmo", origin: "https://hitmo.club", host: "hitmo.club" },
+  { id: "muzfine", origin: "https://muzfine.net", host: "muzfine.net" },
+  { id: "zzz-fm", origin: "https://zzz.fm", host: "zzz.fm" },
+  { id: "zunor", origin: "https://zunor.net", host: "zunor.net" },
+];
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "private, max-age=30",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+function attr(tag: string, name: string): string {
+  const expression = new RegExp(name + "\\s*=\\s*([\"'])(.*?)\\1", "i");
+  return tag.match(expression)?.[2] ?? "";
+}
+
+function decodeEntities(value: string): string {
+  return value
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">");
+}
+
+function robotsAllows(robots: string, path: string): boolean {
+  const lines = robots.split(/\r?\n/).map((line) => line.split("#")[0].trim()).filter(Boolean);
+  let active = false;
+  let matchedRule: { length: number; allow: boolean } | null = null;
+  for (const line of lines) {
+    const separator = line.indexOf(":");
+    if (separator < 0) continue;
+    const directive = line.slice(0, separator).trim().toLowerCase();
+    const value = line.slice(separator + 1).trim();
+    if (directive === "user-agent") {
+      active = value === "*" || value.toLowerCase().includes("openmusic");
+      continue;
+    }
+    if (!active || (directive !== "allow" && directive !== "disallow") || !value) continue;
+    if (path.startsWith(value) && (!matchedRule || value.length > matchedRule.length)) {
+      matchedRule = { length: value.length, allow: directive === "allow" };
+    }
+  }
+  return matchedRule?.allow ?? !matchedRule;
+}
+
+async function readText(url: string, init: RequestInit = {}): Promise<{ response: Response; text: string }> {
+  const response = await fetch(url, {
+    ...init,
+    redirect: "follow",
+    headers: {
+      "User-Agent": "OpenMusicCatalogSearch/0.1 (+https://github.com/zmlsaggg/Openmusic)",
+      "Accept": "text/html,application/xhtml+xml",
+      ...(init.headers ?? {}),
+    },
+    signal: AbortSignal.timeout(9000),
+  });
+  if (!response.ok) throw new Error("HTTP " + response.status);
+  const finalUrl = new URL(response.url || url);
+  const requestedUrl = new URL(url);
+  if (finalUrl.hostname !== requestedUrl.hostname && !finalUrl.hostname.endsWith("." + requestedUrl.hostname)) {
+    throw new Error("Редирект на другой домен заблокирован");
+  }
+  const type = response.headers.get("content-type") ?? "";
+  if (type && !/text\/html|application\/xhtml\+xml/i.test(type)) throw new Error("Источник вернул не HTML");
+  const declaredLength = Number(response.headers.get("content-length") ?? 0);
+  if (declaredLength > 1_500_000) throw new Error("Страница слишком большая");
+  const text = await response.text();
+  if (text.length > 1_500_000) throw new Error("Страница слишком большая");
+  return { response, text };
+}
+
+function buildFormRequest(html: string, base: string, query: string): { url: string; init: RequestInit } | null {
+  const forms = [...html.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/gi)];
+  let best: { score: number; url: string; init: RequestInit } | null = null;
+
+  for (const match of forms) {
+    const formHtml = match[0];
+    const formTag = formHtml.match(/<form\b[^>]*>/i)?.[0] ?? "";
+    const formHint = (attr(formTag, "class") + " " + attr(formTag, "id") + " " + attr(formTag, "role")).toLowerCase();
+    const inputs = [...formHtml.matchAll(/<input\b[^>]*>/gi)].map((item) => item[0]);
+    const candidates = inputs.map((input) => ({
+      input,
+      name: attr(input, "name"),
+      type: (attr(input, "type") || "text").toLowerCase(),
+      hint: (attr(input, "placeholder") + " " + attr(input, "aria-label") + " " + attr(input, "name")).toLowerCase(),
+    })).filter((item) => item.name && !["hidden", "submit", "button", "checkbox", "radio"].includes(item.type));
+    if (!candidates.length) continue;
+
+    const queryInput = candidates.sort((first, second) => {
+      const score = (item: typeof first) =>
+        (item.type === "search" ? 10 : 0) +
+        (/search|query|song|track|music|story|(^|[^a-z])q($|[^a-z])|(^|[^a-z])s($|[^a-z])/.test(item.hint) ? 5 : 0);
+      return score(second) - score(first);
+    })[0];
+    const queryScore = (queryInput.type === "search" ? 10 : 0) +
+      (/search|query|song|track|music|story|(^|[^a-z])q($|[^a-z])|(^|[^a-z])s($|[^a-z])/.test(queryInput.hint) ? 5 : 0);
+    if (queryScore === 0 && !/search/i.test(formHint)) continue;
+
+    const method = (attr(formTag, "method") || "get").toUpperCase();
+    const action = decodeEntities(attr(formTag, "action") || base);
+    let target: URL;
+    try { target = new URL(action, base); } catch { continue; }
+    const baseHost = new URL(base).hostname;
+    if (target.hostname !== baseHost && !target.hostname.endsWith("." + baseHost)) continue;
+
+    const params = new URLSearchParams();
+    for (const input of inputs) {
+      const name = attr(input, "name");
+      const type = (attr(input, "type") || "text").toLowerCase();
+      const value = attr(input, "value");
+      if (name && type === "hidden") params.set(name, decodeEntities(value));
+    }
+    params.set(queryInput.name, query);
+
+    const init: RequestInit = method === "POST"
+      ? { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: params.toString() }
+      : { method: "GET" };
+    if (method !== "POST") params.forEach((value, key) => target.searchParams.set(key, value));
+    const score = queryScore + (/search/i.test(formHint) ? 2 : 0);
+    if (!best || score > best.score) best = { score, url: target.toString(), init };
+  }
+  return best ? { url: best.url, init: best.init } : null;
+}
+
+export const onRequest = async ({ request }: { request: Request }): Promise<Response> => {
+  const url = new URL(request.url);
+  const sourceId = url.searchParams.get("source") ?? "";
+  const query = (url.searchParams.get("q") ?? "").trim().slice(0, 120);
+  const site = SITES.find((item) => item.id === sourceId);
+  if (!site) return json({ error: "Unknown or unsupported catalog source." }, 404);
+  if (query.length < 2) return json({ error: "Search query must contain at least two characters." }, 400);
+
+  try {
+    const origin = new URL(site.origin);
+    let robotsText = "";
+    try {
+      const robotsResponse = await fetch(origin.origin + "/robots.txt", {
+        headers: { "User-Agent": "OpenMusicCatalogSearch/0.1 (+https://github.com/zmlsaggg/Openmusic)" },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (robotsResponse.ok) robotsText = (await robotsResponse.text()).slice(0, 100_000);
+      else if (robotsResponse.status !== 404 && robotsResponse.status !== 410) {
+        return json({ sourceId, error: "Не удалось проверить robots.txt; источник пропущен." }, 503);
+      }
+    } catch {
+      return json({ sourceId, error: "Не удалось проверить robots.txt; источник пропущен." }, 503);
+    }
+    if (!robotsAllows(robotsText, "/")) {
+      return json({ sourceId, error: "Поиск запрещён правилами robots.txt этого сайта." }, 403);
+    }
+
+    const home = await readText(site.origin + "/");
+    const form = buildFormRequest(home.text, site.origin + "/", query);
+    if (!form) {
+      return json({ sourceId, error: "Не удалось обнаружить доступную HTML-форму поиска на сайте." }, 422);
+    }
+    const search = await readText(form.url, form.init);
+    const pageUrl = search.response.url || form.url;
+    return json({ sourceId, pageUrl, html: search.text });
+  } catch (error) {
+    return json({
+      sourceId,
+      error: error instanceof Error ? error.message : "Каталог временно недоступен.",
+    }, 502);
+  }
+};
