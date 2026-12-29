@@ -898,6 +898,9 @@ export async function searchFullTrackSources(
     tasks.push({ providerId: "jamendo", run: () => searchJamendo(normalized, signal) });
   }
   tasks.push({ providerId: "youtube", run: () => searchYouTube(normalized, signal) });
+  if (soundCloudAccessToken) {
+    tasks.push({ providerId: "soundcloud", run: () => searchSoundCloud(normalized, signal) });
+  }
   for (const source of openSubsonicSources) {
     if (getOpenSubsonicSecret(source.id)) {
       tasks.push({
