@@ -14,6 +14,12 @@ import {
   Pause,
   ExternalLink,
   Search,
+  Settings,
+  UserRound,
+  Server,
+  Link2,
+  Youtube,
+  ShieldCheck,
   Sparkles,
   ThumbsDown,
   Trash2,
@@ -27,6 +33,16 @@ import {
   getMusicProviders,
   searchFullTrackSources,
   setJamendoClientId,
+  setYouTubeApiKey,
+  hasYouTubeApiKey,
+  getOpenSubsonicSources,
+  connectOpenSubsonicSource,
+  removeOpenSubsonicSource,
+  getDirectAudioSources,
+  addDirectAudioSource,
+  removeDirectAudioSource,
+  type DirectAudioSource,
+  type OpenSubsonicSource,
   type FullTrackResult,
   type MusicSourceId,
   type ProviderSearchResult,
@@ -74,7 +90,8 @@ type Page =
   | "liked"
   | "history"
   | "playlists"
-  | "playlist";
+  | "playlist"
+  | "settings";
 
 type Route = {
   page: Page;
@@ -222,7 +239,7 @@ function readRoute(): Route {
     }
   }
 
-  if (["wave", "search", "library", "liked", "history", "playlists"].includes(page)) {
+  if (["wave", "search", "library", "liked", "history", "playlists", "settings"].includes(page)) {
     return { page };
   }
 
@@ -375,7 +392,7 @@ function ProviderTrackRow({ track, active, onPlay, onAdd }: ProviderTrackRowProp
           {track.licenseName ? " · " + track.licenseName : ""}
         </small>
       </div>
-      <span className="full-track-pill">FULL</span>
+      <span className="full-track-pill">{track.playbackKind === "youtube" ? "VIDEO" : "FULL"}</span>
       <span className="provider-track-duration">{formatDuration(track.durationMs)}</span>
       <div className="provider-track-actions">
         <button className="subtle-icon" onClick={() => onPlay(track)} aria-label="Слушать"><Play size={15} fill="currentColor" /></button>
@@ -404,8 +421,25 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [providerResults, setProviderResults] = useState<ProviderSearchResult>({ tracks: [], failures: [] });
   const [providerSearchLoading, setProviderSearchLoading] = useState(false);
-  const [jamendoClientIdInput, setJamendoClientIdInput] = useState("");
   const [jamendoConfigVersion, setJamendoConfigVersion] = useState(0);
+  const [profileName, setProfileName] = useState<string>(() => readStorage("openmusic:profile-name", "Гость"));
+  const [youtubeKeyInput, setYoutubeKeyInput] = useState("");
+  const [youtubeKeyConfigured, setYoutubeKeyConfigured] = useState(hasYouTubeApiKey());
+  const [openSubsonicName, setOpenSubsonicName] = useState("");
+  const [openSubsonicUrl, setOpenSubsonicUrl] = useState("");
+  const [openSubsonicKey, setOpenSubsonicKey] = useState("");
+  const [openSubsonicBusy, setOpenSubsonicBusy] = useState(false);
+  const [openSubsonicMessage, setOpenSubsonicMessage] = useState("");
+  const [openSubsonicItems, setOpenSubsonicItems] = useState<OpenSubsonicSource[]>(() => getOpenSubsonicSources());
+  const [directAudioItems, setDirectAudioItems] = useState<DirectAudioSource[]>(() => getDirectAudioSources());
+  const [directTitle, setDirectTitle] = useState("");
+  const [directArtist, setDirectArtist] = useState("");
+  const [directUrl, setDirectUrl] = useState("");
+  const [directSourcePage, setDirectSourcePage] = useState("");
+  const [directSourceMessage, setDirectSourceMessage] = useState("");
+  const [jamendoSettingsInput, setJamendoSettingsInput] = useState("");
+  const [youtubeTrack, setYoutubeTrack] = useState<FullTrackResult | null>(null);
+  const autoPlayQueryRef = useRef<string | null>(null);
   const [currentFullTrack, setCurrentFullTrack] = useState<FullTrackResult | null>(null);
   const [streamStatus, setStreamStatus] = useState<"idle" | "connecting" | "playing" | "paused" | "error">("idle");
   const [streamMessage, setStreamMessage] = useState("");
@@ -432,6 +466,7 @@ export default function App() {
   useEffect(() => writeStorage("openmusic:disliked", dislikedIds), [dislikedIds]);
   useEffect(() => writeStorage("openmusic:recent", recentIds), [recentIds]);
   useEffect(() => writeStorage("openmusic:playlists", playlists), [playlists]);
+  useEffect(() => writeStorage("openmusic:profile-name", profileName.trim() || "Гость"), [profileName]);
 
   const selectedTrack = tracks.find((track) => track.id === selectedTrackId) ?? tracks[0];
   const selectedVariant = selectedTrack.variants.find((variant) => variant.id === selectedVariantId) ?? selectedTrack.variants[0];
@@ -450,7 +485,20 @@ export default function App() {
     const timer = window.setTimeout(() => {
       setProviderSearchLoading(true);
       searchFullTrackSources(query, controller.signal)
-        .then((result) => setProviderResults(result))
+        .then((result) => {
+          setProviderResults(result);
+          if (autoPlayQueryRef.current === query.trim()) {
+            autoPlayQueryRef.current = null;
+            const candidate = result.tracks.find((track) => track.playbackKind !== "youtube") ?? result.tracks[0];
+            if (candidate) {
+              void playFullTrack(candidate, result.tracks);
+            } else {
+              setCurrentFullTrack(null);
+              setStreamStatus("error");
+              setStreamMessage("Полная версия не найдена. Подключи YouTube или свой музыкальный сервер в профиле.");
+            }
+          }
+        })
         .catch((error: unknown) => {
           if (!controller.signal.aborted) {
             setProviderResults({
@@ -511,6 +559,7 @@ export default function App() {
     history: "История",
     playlists: "Плейлисты",
     playlist: "Плейлист",
+    settings: "Профиль и источники",
   }[page]);
 
   function recordProviderStartup(providerId: string, elapsedMs: number) {
@@ -522,8 +571,25 @@ export default function App() {
     });
   }
 
-  async function playFullTrack(track: FullTrackResult, excludedProviders: MusicSourceId[] = []) {
-    const candidates = getEquivalentFullTrackCandidates(track, providerResults.tracks).filter((candidate) => !excludedProviders.includes(candidate.providerId));
+  async function playFullTrack(
+    track: FullTrackResult,
+    availableResults: FullTrackResult[] = providerResults.tracks,
+    excludedProviders: MusicSourceId[] = [],
+  ) {
+    if (track.playbackKind === "youtube" && track.youtubeVideoId) {
+      audioRef.current?.pause();
+      setCurrentFullTrack(track);
+      setYoutubeTrack(track);
+      setPlaybackTime(0);
+      setPlaybackDuration(track.durationMs / 1000);
+      setStreamStatus("playing");
+      setStreamMessage("Официальный YouTube-плеер · полная версия");
+      return;
+    }
+
+    setYoutubeTrack(null);
+    const candidates = getEquivalentFullTrackCandidates(track, availableResults)
+      .filter((candidate) => !excludedProviders.includes(candidate.providerId));
     const fallbacks = candidates.slice(1).sort((first, second) => {
       const firstLatency = providerStartupMs[first.providerId] ?? 10000;
       const secondLatency = providerStartupMs[second.providerId] ?? 10000;
@@ -598,6 +664,33 @@ export default function App() {
     setStreamMessage("Не удалось подключиться к источникам: " + lastError);
   }
 
+  function selectDemoTrack(track: Track) {
+    const term = track.artist + " " + track.title;
+    setSelectedTrackId(track.id);
+    setSelectedVariantId(track.variants[0].id);
+    setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 40));
+    setYoutubeTrack(null);
+    setStreamStatus("connecting");
+    setStreamMessage("Ищем полную версию: " + track.title);
+    window.location.hash = "#/search";
+
+    if (query.trim() === term) {
+      void searchFullTrackSources(term).then((result) => {
+        setProviderResults(result);
+        const candidate = result.tracks.find((item) => item.playbackKind !== "youtube") ?? result.tracks[0];
+        if (candidate) {
+          void playFullTrack(candidate, result.tracks);
+        } else {
+          setStreamStatus("error");
+          setStreamMessage("Полная версия не найдена. Подключи YouTube или свой сервер в профиле.");
+        }
+      });
+    } else {
+      autoPlayQueryRef.current = term;
+      setQuery(term);
+    }
+  }
+
   function addFullTrackToQueue(track: FullTrackResult) {
     setQueue((items) => [...items, {
       trackId: track.providerId + ":" + track.id,
@@ -608,10 +701,71 @@ export default function App() {
 
   function configureJamendo(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (setJamendoClientId(jamendoClientIdInput)) {
+    if (setJamendoClientId(jamendoSettingsInput)) {
       setJamendoConfigVersion((version) => version + 1);
-      setJamendoClientIdInput("");
+      setJamendoSettingsInput("");
     }
+  }
+
+  function configureYouTube(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (setYouTubeApiKey(youtubeKeyInput)) {
+      setYoutubeKeyConfigured(Boolean(youtubeKeyInput.trim()));
+      setYoutubeKeyInput("");
+      setJamendoConfigVersion((version) => version + 1);
+    }
+  }
+
+  async function addOpenSubsonic(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setOpenSubsonicBusy(true);
+    setOpenSubsonicMessage("Проверяем подключение...");
+    try {
+      await connectOpenSubsonicSource(openSubsonicName, openSubsonicUrl, openSubsonicKey);
+      setOpenSubsonicItems(getOpenSubsonicSources());
+      setOpenSubsonicName("");
+      setOpenSubsonicUrl("");
+      setOpenSubsonicKey("");
+      setOpenSubsonicMessage("Сервер подключён. Ключ действует до закрытия приложения.");
+      setJamendoConfigVersion((version) => version + 1);
+    } catch (error) {
+      setOpenSubsonicMessage(error instanceof Error ? error.message : "Не удалось подключить сервер");
+    } finally {
+      setOpenSubsonicBusy(false);
+    }
+  }
+
+  function deleteOpenSubsonic(sourceId: string) {
+    removeOpenSubsonicSource(sourceId);
+    setOpenSubsonicItems(getOpenSubsonicSources());
+    setJamendoConfigVersion((version) => version + 1);
+  }
+
+  function addCustomAudio(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    try {
+      addDirectAudioSource({
+        title: directTitle,
+        artist: directArtist,
+        url: directUrl,
+        sourceUrl: directSourcePage || directUrl,
+      });
+      setDirectAudioItems(getDirectAudioSources());
+      setDirectTitle("");
+      setDirectArtist("");
+      setDirectUrl("");
+      setDirectSourcePage("");
+      setDirectSourceMessage("Трек добавлен в личный каталог.");
+      setJamendoConfigVersion((version) => version + 1);
+    } catch (error) {
+      setDirectSourceMessage(error instanceof Error ? error.message : "Не удалось добавить трек");
+    }
+  }
+
+  function deleteCustomAudio(sourceId: string) {
+    removeDirectAudioSource(sourceId);
+    setDirectAudioItems(getDirectAudioSources());
+    setJamendoConfigVersion((version) => version + 1);
   }
 
   function togglePlayback() {
@@ -629,14 +783,8 @@ export default function App() {
     }
   }
 
-  function selectTrack(track: Track, variant: Variant) {
-    audioRef.current?.pause();
-    setCurrentFullTrack(null);
-    setStreamStatus("idle");
-    setStreamMessage("");
-    setSelectedTrackId(track.id);
-    setSelectedVariantId(variant.id);
-    setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 40));
+  function selectTrack(track: Track, _variant: Variant) {
+    selectDemoTrack(track);
   }
 
   function toggleLike(trackId: string) {
@@ -805,11 +953,11 @@ export default function App() {
               <div className="taste-tags">{tasteTags.slice(0, 3).map((tag) => <span key={tag}>{tag}</span>)}</div>
             </div>
           )}
-          <div className="profile">
-            <div className="profile-avatar">O</div>
-            <div><strong>Гость</strong><span>Данные хранятся на устройстве</span></div>
+          <button className="profile profile-button" onClick={() => { window.location.hash = "#/settings"; }} aria-label="Открыть профиль и источники">
+            <div className="profile-avatar">{(profileName.trim()[0] || "O").toLocaleUpperCase()}</div>
+            <div><strong>{profileName.trim() || "Гость"}</strong><span>Профиль и источники</span></div>
             <MoreHorizontal size={17} />
-          </div>
+          </button>
         </div>
       </aside>
 
@@ -827,7 +975,11 @@ export default function App() {
             />
             {query && <button type="button" onClick={() => setQuery("")} aria-label="Очистить поиск"><X size={15} /></button>}
           </label>
-          <div className="topbar-actions"><div className="top-avatar">O</div></div>
+          <div className="topbar-actions">
+            <button className="top-avatar" onClick={() => { window.location.hash = "#/settings"; }} aria-label="Профиль и источники">
+              {(profileName.trim()[0] || "O").toLocaleUpperCase()}
+            </button>
+          </div>
         </header>
 
         <div className="content">
@@ -935,10 +1087,10 @@ export default function App() {
                 <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Что будем искать?" autoFocus />
                 {query && <button onClick={() => setQuery("")} aria-label="Очистить"><X size={17} /></button>}
               </label>
-              {!query && <div className="search-hints"><span>Популярное:</span>{["trip-hop", "darkwave", "synthwave", "indie"].map((tag) => <button key={tag} onClick={() => setQuery(tag)}>{tag}</button>)}</div>}
+              {!query && <div className="search-hints"><span>Примеры:</span>{["Платина Король", "MORGENSHTERN Cadillac", "trip-hop", "darkwave"].map((tag) => <button key={tag} onClick={() => setQuery(tag)}>{tag}</button>)}</div>}
 
               <section className="home-section search-local-section">
-                <SectionHeading title="Каталог OpenMusic" />
+                <SectionHeading title="Демо-подборка" action="Нажми на трек — найдём полную версию" />
                 {renderTrackRows(filteredTracks)}
               </section>
 
@@ -958,21 +1110,7 @@ export default function App() {
                   ))}
                 </div>
 
-                {!getMusicProviders().find((provider) => provider.id === "jamendo")?.configured && (
-                  <form className="provider-setup" onSubmit={configureJamendo}>
-                    <div>
-                      <strong>Подключить Jamendo</strong>
-                      <span>Бесплатный Client ID для API: <a href="https://devportal.jamendo.com/" target="_blank" rel="noreferrer">получить на devportal.jamendo.com</a></span>
-                    </div>
-                    <input
-                      value={jamendoClientIdInput}
-                      onChange={(event) => setJamendoClientIdInput(event.target.value)}
-                      placeholder="Jamendo Client ID"
-                      aria-label="Jamendo Client ID"
-                    />
-                    <button className="primary-button" type="submit" disabled={!jamendoClientIdInput.trim()}>Подключить</button>
-                  </form>
-                )}
+                <a className="manage-sources-link" href="#/settings"><Settings size={14} /> Управлять источниками и профилем <ArrowRight size={14} /></a>
 
                 {providerSearchLoading && (
                   <div className="provider-loading"><span className="loading-spinner" /> Ищем полные версии в подключённых источниках…</div>
@@ -1067,8 +1205,140 @@ export default function App() {
               </section>
             </>
           )}
+
+          {page === "settings" && (
+            <>
+              <div className="page-intro settings-intro">
+                <div><h1>Профиль и источники</h1><span>Локальный профиль и подключённые музыкальные библиотеки</span></div>
+              </div>
+
+              <section className="settings-panel profile-settings-panel">
+                <div className="settings-panel-title"><UserRound size={18} /><div><strong>Профиль</strong><span>Пока без регистрации и облачной синхронизации</span></div></div>
+                <label className="settings-field">
+                  <span>Имя профиля</span>
+                  <input value={profileName} onChange={(event) => setProfileName(event.target.value)} placeholder="Как тебя показывать?" maxLength={32} />
+                </label>
+                <p className="settings-note">Имя, лайки, история и плейлисты хранятся локально в этом приложении. Учётная запись OpenMusic и синхронизация между устройствами пока не реализованы.</p>
+              </section>
+
+              <section className="settings-panel">
+                <div className="settings-panel-title"><Server size={18} /><div><strong>Каталоги и музыкальные серверы</strong><span>Подключай свои серверы и ищи в их полной музыкальной библиотеке</span></div></div>
+
+                <div className="source-provider-list">
+                  {getMusicProviders().map((provider) => (
+                    <div className="source-provider-card" key={provider.id}>
+                      <span className={"source-status-dot" + (provider.state === "ready" ? " ready" : "")} />
+                      <div><strong>{provider.name}</strong><small>{provider.detail}</small></div>
+                      <span className={"source-provider-state" + (provider.configured ? " connected" : "")}>{provider.configured ? "Доступен" : "Настройка"}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="settings-subsection">
+                  <div className="settings-subhead"><Youtube size={17} /><div><strong>YouTube · официальный видеоплеер</strong><span>Полные официальные клипы и музыкальные видео, без извлечения аудиопотока</span></div></div>
+                  <form className="settings-inline-form" onSubmit={configureYouTube}>
+                    <label className="settings-field">
+                      <span>YouTube Data API v3 key</span>
+                      <input type="password" autoComplete="off" value={youtubeKeyInput} onChange={(event) => setYoutubeKeyInput(event.target.value)} placeholder={youtubeKeyConfigured ? "Ключ задан на эту сессию" : "Вставь API key"} />
+                    </label>
+                    <button className="primary-button" type="submit" disabled={!youtubeKeyInput.trim()}>Подключить</button>
+                  </form>
+                  <p className="settings-note">Создай ключ в <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noreferrer">Google Cloud Console</a> и включи YouTube Data API v3. Ограничь ключ этим API и своим доменом. Для обычного поиска используется квота API; ключ хранится только до закрытия приложения. Плеер остаётся встроенным плеером YouTube.</p>
+                  <div className="quick-source-examples">
+                    <button type="button" onClick={() => { setQuery("Платина Король"); window.location.hash = "#/search"; }}>Платина — Король</button>
+                    <button type="button" onClick={() => { setQuery("MORGENSHTERN Cadillac"); window.location.hash = "#/search"; }}>MORGENSHTERN — Cadillac</button>
+                  </div>
+                </div>
+
+                <div className="settings-subsection">
+                  <div className="settings-subhead"><AudioLines size={17} /><div><strong>Jamendo</strong><span>Лицензированная независимая музыка</span></div></div>
+                  <form className="settings-inline-form" onSubmit={configureJamendo}>
+                    <label className="settings-field">
+                      <span>Jamendo Client ID</span>
+                      <input value={jamendoSettingsInput} onChange={(event) => setJamendoSettingsInput(event.target.value)} placeholder="Client ID" />
+                    </label>
+                    <button className="primary-button" type="submit" disabled={!jamendoSettingsInput.trim()}>Сохранить</button>
+                  </form>
+                  <p className="settings-note">Ключ можно получить на <a href="https://devportal.jamendo.com/" target="_blank" rel="noreferrer">Jamendo Developer Portal</a>. Бесплатное использование API ограничено некоммерческими приложениями.</p>
+                </div>
+
+                <div className="settings-subsection">
+                  <div className="settings-subhead"><Server size={17} /><div><strong>OpenSubsonic / Navidrome / Subsonic</strong><span>Полный доступ к своей библиотеке и воспроизведению оригинальных треков</span></div></div>
+                  <form className="source-connect-form" onSubmit={(event) => { void addOpenSubsonic(event); }}>
+                    <label className="settings-field"><span>Название</span><input value={openSubsonicName} onChange={(event) => setOpenSubsonicName(event.target.value)} placeholder="Мой Navidrome" /></label>
+                    <label className="settings-field"><span>Адрес сервера</span><input type="url" value={openSubsonicUrl} onChange={(event) => setOpenSubsonicUrl(event.target.value)} placeholder="https://music.example.com" /></label>
+                    <label className="settings-field"><span>API key</span><input type="password" autoComplete="off" value={openSubsonicKey} onChange={(event) => setOpenSubsonicKey(event.target.value)} placeholder="nds_..." /></label>
+                    <button className="primary-button" type="submit" disabled={openSubsonicBusy || !openSubsonicName.trim() || !openSubsonicUrl.trim() || !openSubsonicKey.trim()}>
+                      {openSubsonicBusy ? "Проверяем…" : "Проверить и подключить"}
+                    </button>
+                  </form>
+                  {openSubsonicMessage && <p className="settings-feedback">{openSubsonicMessage}</p>}
+                  <p className="settings-note">Поддерживается любой сервер с OpenSubsonic/Subsonic API, например Navidrome и Gonic. Создай отдельный API key на своём сервере. Адрес и название сохраняются на устройстве; ключ хранится только в памяти текущего запуска приложения. Сервер должен разрешать CORS-запросы от OpenMusic.</p>
+                  <div className="connected-source-list">
+                    {openSubsonicItems.map((source) => (
+                      <div className="connected-source" key={source.id}>
+                        <span className="source-status-dot" />
+                        <div><strong>{source.name}</strong><small>{source.baseUrl}</small></div>
+                        <button className="subtle-icon" onClick={() => deleteOpenSubsonic(source.id)} aria-label={"Удалить " + source.name}><Trash2 size={15} /></button>
+                      </div>
+                    ))}
+                    {!openSubsonicItems.length && <p className="settings-empty">Пока нет подключённых серверов.</p>}
+                  </div>
+                </div>
+              </section>
+
+              <section className="settings-panel">
+                <div className="settings-panel-title"><Link2 size={18} /><div><strong>Свои аудиоссылки</strong><span>Добавляй прямые ссылки на файлы или разрешённые stream URL</span></div></div>
+                <form className="source-connect-form custom-audio-form" onSubmit={addCustomAudio}>
+                  <label className="settings-field"><span>Название трека</span><input value={directTitle} onChange={(event) => setDirectTitle(event.target.value)} placeholder="Название" /></label>
+                  <label className="settings-field"><span>Исполнитель</span><input value={directArtist} onChange={(event) => setDirectArtist(event.target.value)} placeholder="Исполнитель" /></label>
+                  <label className="settings-field"><span>Прямая ссылка на аудио</span><input type="url" value={directUrl} onChange={(event) => setDirectUrl(event.target.value)} placeholder="https://example.com/track.mp3" /></label>
+                  <label className="settings-field"><span>Страница источника (необязательно)</span><input type="url" value={directSourcePage} onChange={(event) => setDirectSourcePage(event.target.value)} placeholder="https://example.com/track" /></label>
+                  <button className="primary-button" type="submit" disabled={!directTitle.trim() || !directArtist.trim() || !directUrl.trim()}>Добавить в каталог</button>
+                </form>
+                {directSourceMessage && <p className="settings-feedback">{directSourceMessage}</p>}
+                <div className="connected-source-list">
+                  {directAudioItems.map((source) => (
+                    <div className="connected-source" key={source.id}>
+                      <span className="source-status-dot ready" />
+                      <div><strong>{source.title}</strong><small>{source.artist} · {source.sourceUrl}</small></div>
+                      <button className="subtle-icon" onClick={() => deleteCustomAudio(source.id)} aria-label={"Удалить " + source.title}><Trash2 size={15} /></button>
+                    </div>
+                  ))}
+                  {!directAudioItems.length && <p className="settings-empty">Сюда можно добавить свои прямые аудиоссылки.</p>}
+                </div>
+              </section>
+
+              <section className="settings-panel">
+                <div className="settings-panel-title"><ShieldCheck size={18} /><div><strong>О приватности</strong><span>OpenMusic не загружает и не проксирует аудиофайлы</span></div></div>
+                <p className="settings-note">API ключи пользовательских серверов не записываются в постоянное хранилище. Они находятся в памяти текущей сессии и будут запрошены повторно после полного перезапуска. Ссылки и названия ваших источников сохраняются локально на этом устройстве.</p>
+              </section>
+            </>
+          )}
         </div>
       </main>
+
+      {youtubeTrack && youtubeTrack.youtubeVideoId && (
+        <aside className="youtube-player-dock" aria-label="Официальный YouTube-плеер">
+          <div className="youtube-player-head">
+            <div><strong>{youtubeTrack.title}</strong><span>{youtubeTrack.artist} · полный ролик с YouTube</span></div>
+            <button className="icon-button" onClick={() => {
+              setYoutubeTrack(null);
+              setCurrentFullTrack((current) => current?.providerId === "youtube" ? null : current);
+              setStreamStatus("idle");
+              setStreamMessage("");
+            }} aria-label="Закрыть видеоплеер"><X size={16} /></button>
+          </div>
+          <iframe
+            src={"https://www.youtube-nocookie.com/embed/" + encodeURIComponent(youtubeTrack.youtubeVideoId) + "?autoplay=1&playsinline=1&rel=0"}
+            title={youtubeTrack.title + " — " + youtubeTrack.artist}
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            referrerPolicy="strict-origin-when-cross-origin"
+            allowFullScreen
+          />
+          <a href={youtubeTrack.sourceUrl} target="_blank" rel="noreferrer">Открыть на YouTube <ExternalLink size={12} /></a>
+        </aside>
+      )}
 
       <audio
         ref={audioRef}
@@ -1078,16 +1348,13 @@ export default function App() {
           const duration = event.currentTarget.duration;
           setPlaybackDuration(Number.isFinite(duration) ? duration : (currentFullTrack?.durationMs ?? 0) / 1000);
         }}
-        onPause={() => {
-          if (streamStatus === "playing") setStreamStatus("paused");
-        }}
         onEnded={() => setStreamStatus("paused")}
         onError={() => {
-          if (streamStatus !== "playing" || !currentFullTrack) return;
+          if (streamStatus !== "playing" || !currentFullTrack || currentFullTrack.playbackKind === "youtube") return;
           const failedProvider = currentFullTrack.providerId;
           const fallback = getEquivalentFullTrackCandidates(currentFullTrack, providerResults.tracks)
             .find((candidate) => candidate.providerId !== failedProvider);
-          if (fallback) void playFullTrack(fallback, [failedProvider]);
+          if (fallback) void playFullTrack(fallback, providerResults.tracks, [failedProvider]);
           else {
             setStreamStatus("error");
             setStreamMessage("Поток прервался, подходящего резервного источника не найдено");
@@ -1117,10 +1384,10 @@ export default function App() {
         <div className="player-center">
           <div className="player-state">
             <span className={"player-live-dot" + (streamStatus === "playing" ? " playing" : "")} />
-            {currentFullTrack ? (streamMessage || currentFullTrack.providerName) : "Демо-каталог · источник не подключён"}
+            {currentFullTrack ? (streamMessage || currentFullTrack.providerName) : (streamStatus === "error" ? streamMessage : "Нажми на трек — ищем полную версию в источниках")}
           </div>
           <div className="player-controls">
-            <button className="player-play" onClick={togglePlayback} disabled={!currentFullTrack || streamStatus === "connecting"} aria-label={streamStatus === "playing" ? "Пауза" : "Воспроизвести"}>
+            <button className="player-play" onClick={togglePlayback} disabled={!currentFullTrack || currentFullTrack.playbackKind === "youtube" || streamStatus === "connecting"} aria-label={streamStatus === "playing" ? "Пауза" : "Воспроизвести"}>
               {streamStatus === "playing" ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
             </button>
             <input
@@ -1185,6 +1452,7 @@ export default function App() {
           { label: "Поиск", page: "search" as Page, href: "#/search", icon: Search },
           { label: "Музыка", page: "library" as Page, href: "#/library", icon: Library },
           { label: "Любимое", page: "liked" as Page, href: "#/liked", icon: Heart },
+          { label: "Профиль", page: "settings" as Page, href: "#/settings", icon: Settings },
         ].map((item) => (
           <NavigationLink key={item.page} href={item.href} label={item.label} icon={item.icon} active={activePage === item.page} />
         ))}

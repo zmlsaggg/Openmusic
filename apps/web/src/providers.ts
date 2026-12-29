@@ -1,4 +1,10 @@
-export type MusicSourceId = "audius" | "jamendo" | "internet-archive";
+export type MusicSourceId =
+  | "audius"
+  | "jamendo"
+  | "internet-archive"
+  | "youtube"
+  | "opensubsonic"
+  | "custom-url";
 
 export type FullTrackResult = {
   id: string;
@@ -11,6 +17,8 @@ export type FullTrackResult = {
   artworkUrl?: string;
   sourceUrl: string;
   streamUrl: string;
+  playbackKind?: "audio" | "youtube";
+  youtubeVideoId?: string;
   licenseUrl?: string;
   licenseName?: string;
   tags: string[];
@@ -23,6 +31,20 @@ export type ProviderHealth = {
   configured: boolean;
   state: "ready" | "needs_setup";
   detail: string;
+};
+
+export type OpenSubsonicSource = {
+  id: string;
+  name: string;
+  baseUrl: string;
+};
+
+export type DirectAudioSource = {
+  id: string;
+  title: string;
+  artist: string;
+  url: string;
+  sourceUrl: string;
 };
 
 type AudiusTrack = {
@@ -65,27 +87,85 @@ type ArchiveFile = {
   source?: string;
 };
 
+type OpenSubsonicSong = {
+  id?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  duration?: number;
+  coverArt?: string;
+  genre?: string;
+  year?: number;
+};
+
+type YouTubeSearchItem = {
+  id?: { videoId?: string };
+  snippet?: {
+    title?: string;
+    channelTitle?: string;
+    thumbnails?: { high?: { url?: string }; medium?: { url?: string }; default?: { url?: string } };
+  };
+};
+
+type YouTubeVideoItem = {
+  id?: string;
+  contentDetails?: { duration?: string };
+  status?: { embeddable?: boolean; privacyStatus?: string };
+};
+
 const AUDIUS_API = "https://api.audius.co/v1";
 const JAMENDO_API = "https://api.jamendo.com/v3.0";
 const ARCHIVE_API = "https://archive.org";
+const YOUTUBE_API = "https://www.googleapis.com/youtube/v3";
 const JAMENDO_STORAGE_KEY = "openmusic:jamendo-client-id";
-let jamendoClientId = readJamendoClientId();
+const YOUTUBE_KEY_STORAGE = "openmusic:youtube-api-key";
+const OPENSUBSONIC_CONFIG_KEY = "openmusic:opensubsonic-sources";
+const OPENSUBSONIC_SECRET_PREFIX = "openmusic:opensubsonic-key:";
+const DIRECT_AUDIO_KEY = "openmusic:direct-audio-sources";
 
-function readJamendoClientId(): string {
-  const environmentId = import.meta.env.VITE_JAMENDO_CLIENT_ID?.trim() ?? "";
-  if (environmentId) return environmentId;
+let jamendoClientId = readLocalSetting(JAMENDO_STORAGE_KEY);
+let youtubeApiKey = readSessionSetting(YOUTUBE_KEY_STORAGE);
+let openSubsonicSources = readLocalJson<OpenSubsonicSource[]>(OPENSUBSONIC_CONFIG_KEY, []);
+let directAudioSources = readLocalJson<DirectAudioSource[]>(DIRECT_AUDIO_KEY, []);
+const openSubsonicSecrets = new Map<string, string>();
 
+function readLocalSetting(key: string): string {
   try {
-    return window.localStorage.getItem(JAMENDO_STORAGE_KEY)?.trim() ?? "";
+    return window.localStorage.getItem(key)?.trim() ?? "";
   } catch {
     return "";
+  }
+}
+
+function readSessionSetting(key: string): string {
+  try {
+    return window.sessionStorage.getItem(key)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function readLocalJson<T>(key: string, fallback: T): T {
+  try {
+    const value = window.localStorage.getItem(key);
+    return value ? (JSON.parse(value) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function persistLocalJson(key: string, value: unknown): boolean {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
   }
 }
 
 export function setJamendoClientId(value: string): boolean {
   const clientId = value.trim();
   if (clientId.length > 160) return false;
-
   jamendoClientId = clientId;
   try {
     if (clientId) window.localStorage.setItem(JAMENDO_STORAGE_KEY, clientId);
@@ -96,12 +176,33 @@ export function setJamendoClientId(value: string): boolean {
   return true;
 }
 
-function asString(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
+export function setYouTubeApiKey(value: string): boolean {
+  const apiKey = value.trim();
+  if (apiKey.length > 240) return false;
+  youtubeApiKey = apiKey;
+  try {
+    if (apiKey) window.sessionStorage.setItem(YOUTUBE_KEY_STORAGE, apiKey);
+    else window.sessionStorage.removeItem(YOUTUBE_KEY_STORAGE);
+  } catch {
+    return Boolean(apiKey);
+  }
+  return true;
+}
+
+export function hasYouTubeApiKey(): boolean {
+  return Boolean(youtubeApiKey);
+}
+
+export function getOpenSubsonicSources(): OpenSubsonicSource[] {
+  return [...openSubsonicSources];
+}
+
+export function getDirectAudioSources(): DirectAudioSource[] {
+  return [...directAudioSources];
 }
 
 function safeHttpUrl(value: unknown): string | undefined {
-  const candidate = asString(value);
+  const candidate = typeof value === "string" ? value.trim() : "";
   if (!candidate) return undefined;
 
   try {
@@ -113,36 +214,155 @@ function safeHttpUrl(value: unknown): string | undefined {
 }
 
 function uniqueStrings(values: unknown[]): string[] {
-  return [...new Set(values.map(asString).filter(Boolean))];
+  return [...new Set(values.map((value) => typeof value === "string" ? value.trim() : "").filter(Boolean))];
 }
 
-async function readJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+function subsonicEndpoint(baseUrl: string, endpoint: string, params: Record<string, string>): string {
+  const url = new URL(baseUrl.replace(/\/+$/, "") + "/rest/" + endpoint + ".view");
+  url.searchParams.set("v", "1.16.1");
+  url.searchParams.set("c", "OpenMusic");
+  url.searchParams.set("f", "json");
+  Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
+  return url.toString();
+}
+
+async function readJson<T>(url: string, signal?: AbortSignal, headers?: HeadersInit): Promise<T> {
   const response = await fetch(url, {
     method: "GET",
     signal,
-    headers: { Accept: "application/json" },
+    headers: { Accept: "application/json", ...headers },
     cache: "no-store",
   });
 
   if (!response.ok) {
-    throw new Error("Source returned HTTP " + response.status);
+    throw new Error("Источник вернул HTTP " + response.status);
   }
 
   return (await response.json()) as T;
 }
 
+export async function connectOpenSubsonicSource(
+  name: string,
+  rawUrl: string,
+  apiKey: string,
+): Promise<OpenSubsonicSource> {
+  const normalizedUrl = safeHttpUrl(rawUrl);
+  const normalizedName = name.trim();
+  const normalizedKey = apiKey.trim();
+
+  if (!normalizedUrl) throw new Error("Укажи корректный адрес сервера с http:// или https://");
+  if (!normalizedName) throw new Error("Укажи название источника");
+  if (!normalizedKey) throw new Error("Нужен API key от Navidrome / OpenSubsonic");
+
+  const parsed = new URL(normalizedUrl);
+  if (parsed.username || parsed.password) {
+    throw new Error("Логин и пароль в адресе URL не поддерживаются. Используй API key.");
+  }
+
+  const baseUrl = normalizedUrl.replace(/\/+$/, "");
+  const pingUrl = subsonicEndpoint(baseUrl, "ping", { apiKey: normalizedKey });
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 10000);
+
+  try {
+    const result = await readJson<{
+      "subsonic-response"?: { status?: string; error?: { message?: string; code?: number }; type?: string };
+    }>(pingUrl, controller.signal);
+    const response = result["subsonic-response"];
+
+    if (response?.status !== "ok") {
+      throw new Error(response?.error?.message || "Сервер не принял API key");
+    }
+
+    const existing = openSubsonicSources.find((source) => source.baseUrl === baseUrl);
+    const source: OpenSubsonicSource = {
+      id: existing?.id ?? "subsonic-" + crypto.randomUUID(),
+      name: normalizedName,
+      baseUrl,
+    };
+
+    const nextSources = existing
+      ? openSubsonicSources.map((item) => item.id === existing.id ? source : item)
+      : [...openSubsonicSources, source];
+
+    if (!persistLocalJson(OPENSUBSONIC_CONFIG_KEY, nextSources)) {
+      throw new Error("Не удалось сохранить настройки источников в этом профиле");
+    }
+
+    openSubsonicSources = nextSources;
+    openSubsonicSecrets.set(source.id, normalizedKey);
+    try {
+      window.sessionStorage.setItem(OPENSUBSONIC_SECRET_PREFIX + source.id, normalizedKey);
+    } catch {
+      // Keep this connection in memory for the current session.
+    }
+
+    return source;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+export function removeOpenSubsonicSource(sourceId: string): void {
+  const nextSources = openSubsonicSources.filter((source) => source.id !== sourceId);
+  openSubsonicSources = nextSources;
+  openSubsonicSecrets.delete(sourceId);
+  try {
+    window.sessionStorage.removeItem(OPENSUBSONIC_SECRET_PREFIX + sourceId);
+  } catch {
+    // Session storage is optional.
+  }
+  persistLocalJson(OPENSUBSONIC_CONFIG_KEY, nextSources);
+}
+
+function getOpenSubsonicSecret(sourceId: string): string {
+  const inMemory = openSubsonicSecrets.get(sourceId);
+  if (inMemory) return inMemory;
+  const stored = readSessionSetting(OPENSUBSONIC_SECRET_PREFIX + sourceId);
+  if (stored) openSubsonicSecrets.set(sourceId, stored);
+  return stored;
+}
+
+export function addDirectAudioSource(input: Omit<DirectAudioSource, "id">): DirectAudioSource {
+  const title = input.title.trim();
+  const artist = input.artist.trim();
+  const url = safeHttpUrl(input.url);
+  const sourceUrl = safeHttpUrl(input.sourceUrl) ?? url;
+
+  if (!title || !artist) throw new Error("Добавь название трека и исполнителя");
+  if (!url) throw new Error("Нужна прямая HTTP(S)-ссылка на аудиофайл или разрешённый stream URL");
+
+  const source: DirectAudioSource = {
+    id: "custom-" + crypto.randomUUID(),
+    title,
+    artist,
+    url,
+    sourceUrl: sourceUrl ?? url,
+  };
+  const nextSources = [...directAudioSources, source];
+
+  if (!persistLocalJson(DIRECT_AUDIO_KEY, nextSources)) {
+    throw new Error("Не удалось сохранить пользовательский источник");
+  }
+  directAudioSources = nextSources;
+  return source;
+}
+
+export function removeDirectAudioSource(sourceId: string): void {
+  directAudioSources = directAudioSources.filter((source) => source.id !== sourceId);
+  persistLocalJson(DIRECT_AUDIO_KEY, directAudioSources);
+}
+
 function normalizeAudiusTrack(track: AudiusTrack): FullTrackResult | null {
-  const id = asString(track.id);
-  const title = asString(track.title);
-  const artist = asString(track.user?.name) || asString(track.user?.handle) || "Audius artist";
+  const id = typeof track.id === "string" ? track.id : "";
+  const title = typeof track.title === "string" ? track.title.trim() : "";
+  const artist = track.user?.name?.trim() || track.user?.handle?.trim() || "Audius artist";
 
   if (!id || !title || track.is_streamable !== true) return null;
 
   const sourceUrl = safeHttpUrl(track.permalink) ?? "https://audius.co";
   const artwork = track.artwork;
-  const artworkUrl = safeHttpUrl(
-    artwork?.["480x480"] ?? artwork?.["1000x1000"] ?? artwork?.["150x150"],
-  );
+  const artworkUrl = safeHttpUrl(artwork?.["480x480"] ?? artwork?.["1000x1000"] ?? artwork?.["150x150"]);
 
   return {
     id,
@@ -154,19 +374,20 @@ function normalizeAudiusTrack(track: AudiusTrack): FullTrackResult | null {
     artworkUrl,
     sourceUrl,
     streamUrl: AUDIUS_API + "/tracks/" + encodeURIComponent(id) + "/stream?app_name=OpenMusic",
+    playbackKind: "audio",
     tags: uniqueStrings([
-      ...(asString(track.genre).split(/[;,]/)),
-      ...(asString(track.mood).split(/[;,]/)),
-      ...(asString(track.tags).split(/[;,]/)),
+      ...(track.genre ?? "").split(/[;,]/),
+      ...(track.mood ?? "").split(/[;,]/),
+      ...(track.tags ?? "").split(/[;,]/),
     ]),
     fullTrack: true,
   };
 }
 
 function normalizeJamendoTrack(track: JamendoTrack): FullTrackResult | null {
-  const id = asString(track.id);
-  const title = asString(track.name);
-  const artist = asString(track.artist_name);
+  const id = track.id?.trim() ?? "";
+  const title = track.name?.trim() ?? "";
+  const artist = track.artist_name?.trim() ?? "";
   const streamUrl = safeHttpUrl(track.audio);
   const sourceUrl = id ? "https://www.jamendo.com/track/" + encodeURIComponent(id) : "";
   const licenseUrl = safeHttpUrl(track.license_ccurl);
@@ -180,11 +401,12 @@ function normalizeJamendoTrack(track: JamendoTrack): FullTrackResult | null {
     providerName: "Jamendo",
     title,
     artist,
-    album: asString(track.album_name) || undefined,
+    album: track.album_name?.trim() || undefined,
     durationMs: Math.max(0, Number(track.duration ?? 0)) * 1000,
     artworkUrl: safeHttpUrl(track.image),
     sourceUrl,
     streamUrl,
+    playbackKind: "audio",
     licenseUrl,
     licenseName: licenseUrl.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""),
     tags: uniqueStrings([
@@ -238,8 +460,8 @@ function archiveFileUrl(identifier: string, filename: string): string {
 }
 
 async function readArchiveTrack(item: ArchiveSearchItem, signal?: AbortSignal): Promise<FullTrackResult | null> {
-  const identifier = asString(item.identifier);
-  const title = asString(item.title);
+  const identifier = item.identifier?.trim() ?? "";
+  const title = item.title?.trim() ?? "";
   const licenseUrl = safeHttpUrl(item.licenseurl);
 
   if (!identifier || !title || !licenseUrl || !isAllowedArchiveLicense(licenseUrl)) return null;
@@ -251,8 +473,8 @@ async function readArchiveTrack(item: ArchiveSearchItem, signal?: AbortSignal): 
 
   const candidates = (metadata.files ?? [])
     .filter((file) => {
-      const format = asString(file.format).toLowerCase();
-      const name = asString(file.name).toLowerCase();
+      const format = (file.format ?? "").toLowerCase();
+      const name = (file.name ?? "").toLowerCase();
       if (!name || name.includes("sample") || name.includes("spectrogram") || name.endsWith(".xml")) return false;
       return format.includes("mp3") || format.includes("mpeg") || format.includes("flac") || format.includes("ogg vorbis");
     })
@@ -265,7 +487,7 @@ async function readArchiveTrack(item: ArchiveSearchItem, signal?: AbortSignal): 
   const creators = Array.isArray(metadataCreator) ? metadataCreator : [metadataCreator];
   const searchCreator = item.creator;
   const artistValue = Array.isArray(searchCreator) ? searchCreator[0] : searchCreator;
-  const artist = asString(artistValue) || creators.map(asString).find(Boolean) || "Internet Archive";
+  const artist = artistValue?.trim() || creators.find((value) => value?.trim())?.trim() || "Internet Archive";
 
   const subject = metadata.metadata?.subject;
   const subjects = Array.isArray(subject) ? subject : [subject];
@@ -277,14 +499,15 @@ async function readArchiveTrack(item: ArchiveSearchItem, signal?: AbortSignal): 
     providerName: "Internet Archive",
     title,
     artist,
-    album: asString(metadata.metadata?.album) || undefined,
+    album: metadata.metadata?.album?.trim() || undefined,
     durationMs: Number.isFinite(duration) ? Math.max(0, duration) * 1000 : 0,
     artworkUrl: ARCHIVE_API + "/services/img/" + encodeURIComponent(identifier),
     sourceUrl: ARCHIVE_API + "/details/" + encodeURIComponent(identifier),
     streamUrl: archiveFileUrl(identifier, file.name),
+    playbackKind: "audio",
     licenseUrl,
     licenseName: licenseUrl.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""),
-    tags: uniqueStrings(subjects.flatMap((value) => asString(value).split(/[;,]/))),
+    tags: uniqueStrings(subjects.flatMap((value) => (value ?? "").split(/[;,]/))),
     fullTrack: true,
   };
 }
@@ -314,7 +537,205 @@ async function searchInternetArchive(query: string, signal?: AbortSignal): Promi
     .filter((track): track is FullTrackResult => Boolean(track));
 }
 
+function parseYouTubeDuration(value: string | undefined): number {
+  const match = value?.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+  if (!match) return 0;
+  const hours = Number(match[1] ?? 0);
+  const minutes = Number(match[2] ?? 0);
+  const seconds = Number(match[3] ?? 0);
+  return ((hours * 3600) + (minutes * 60) + seconds) * 1000;
+}
+
+function searchKnownYouTubeReleases(query: string): FullTrackResult[] {
+  const normalized = fold(query);
+  const terms = normalized.split(" ").filter((term) => ![
+    "listen", "stream", "скачать", "скачать", "слушать", "песня", "трек", "song", "music",
+  ].includes(term));
+  if (!terms.length) return [];
+
+  const known: FullTrackResult[] = [
+    {
+      id: "5KP6Wkfu7bQ",
+      providerId: "youtube",
+      providerName: "YouTube · официальный канал Платины",
+      title: "Король",
+      artist: "Платина",
+      durationMs: 0,
+      sourceUrl: "https://www.youtube.com/watch?v=5KP6Wkfu7bQ",
+      streamUrl: "https://www.youtube.com/watch?v=5KP6Wkfu7bQ",
+      playbackKind: "youtube",
+      youtubeVideoId: "5KP6Wkfu7bQ",
+      tags: [],
+      fullTrack: true,
+    },
+    {
+      id: "cUaebb6zKbU",
+      providerId: "youtube",
+      providerName: "YouTube · официальный релиз",
+      title: "Cadillac",
+      artist: "MORGENSHTERN, Элджей",
+      durationMs: 0,
+      sourceUrl: "https://www.youtube.com/watch?v=cUaebb6zKbU",
+      streamUrl: "https://www.youtube.com/watch?v=cUaebb6zKbU",
+      playbackKind: "youtube",
+      youtubeVideoId: "cUaebb6zKbU",
+      tags: [],
+      fullTrack: true,
+    },
+  ];
+
+  return known.filter((track) => {
+    const haystack = fold(track.title + " " + track.artist);
+    return terms.every((term) => haystack.includes(term));
+  });
+}
+
+async function searchYouTube(query: string, signal?: AbortSignal): Promise<FullTrackResult[]> {
+  const knownReleases = searchKnownYouTubeReleases(query);
+  if (!youtubeApiKey) return knownReleases;
+
+  const searchUrl = new URL(YOUTUBE_API + "/search");
+  searchUrl.searchParams.set("part", "snippet");
+  searchUrl.searchParams.set("type", "video");
+  searchUrl.searchParams.set("videoEmbeddable", "true");
+  searchUrl.searchParams.set("maxResults", "10");
+  searchUrl.searchParams.set("q", query);
+  searchUrl.searchParams.set("key", youtubeApiKey);
+
+  const search = await readJson<{ items?: YouTubeSearchItem[] }>(searchUrl.toString(), signal);
+  const ids = (search.items ?? [])
+    .map((item) => item.id?.videoId)
+    .filter((id): id is string => Boolean(id));
+
+  if (!ids.length) return [];
+
+  const videosUrl = new URL(YOUTUBE_API + "/videos");
+  videosUrl.searchParams.set("part", "contentDetails,status");
+  videosUrl.searchParams.set("id", ids.join(","));
+  videosUrl.searchParams.set("key", youtubeApiKey);
+  const details = await readJson<{ items?: YouTubeVideoItem[] }>(videosUrl.toString(), signal);
+  const detailsById = new Map((details.items ?? []).map((item) => [item.id, item]));
+
+  const liveResults = (search.items ?? []).flatMap((item) => {
+    const id = item.id?.videoId;
+    const snippet = item.snippet;
+    if (!id || !snippet?.title) return [];
+
+    const detailsItem = detailsById.get(id);
+    if (detailsItem?.status?.embeddable !== true) return [];
+
+    const durationMs = parseYouTubeDuration(detailsItem.contentDetails?.duration);
+    if (durationMs < 90000) return [];
+
+    const title = snippet.title.replace(/&amp;/g, "&").replace(/&#39;/g, "'");
+    const artist = snippet.channelTitle?.trim() || "YouTube";
+    const artworkUrl = safeHttpUrl(
+      snippet.thumbnails?.high?.url ?? snippet.thumbnails?.medium?.url ?? snippet.thumbnails?.default?.url,
+    );
+
+    return [{
+      id,
+      providerId: "youtube" as const,
+      providerName: "YouTube · официальный плеер",
+      title,
+      artist,
+      durationMs,
+      artworkUrl,
+      sourceUrl: "https://www.youtube.com/watch?v=" + encodeURIComponent(id),
+      streamUrl: "https://www.youtube.com/watch?v=" + encodeURIComponent(id),
+      playbackKind: "youtube" as const,
+      youtubeVideoId: id,
+      tags: [],
+      fullTrack: true as const,
+    }];
+  });
+  const seen = new Set(knownReleases.map((track) => track.id));
+  return [...knownReleases, ...liveResults.filter((track) => !seen.has(track.id))];
+}
+
+async function searchOpenSubsonicSource(
+  source: OpenSubsonicSource,
+  query: string,
+  signal?: AbortSignal,
+): Promise<FullTrackResult[]> {
+  const apiKey = getOpenSubsonicSecret(source.id);
+  if (!apiKey) return [];
+
+  const url = subsonicEndpoint(source.baseUrl, "search3", {
+    query,
+    songCount: "30",
+    songOffset: "0",
+    albumCount: "0",
+    artistCount: "0",
+    apiKey,
+  });
+  const response = await readJson<{
+    "subsonic-response"?: {
+      status?: string;
+      error?: { message?: string };
+      searchResult3?: { song?: OpenSubsonicSong[] };
+    };
+  }>(url, signal);
+  const subsonic = response["subsonic-response"];
+
+  if (subsonic?.status !== "ok") {
+    throw new Error(subsonic?.error?.message || "OpenSubsonic search failed");
+  }
+
+  return (subsonic.searchResult3?.song ?? []).flatMap((song) => {
+    const id = song.id?.trim();
+    const title = song.title?.trim();
+    const artist = song.artist?.trim() || source.name;
+    if (!id || !title) return [];
+
+    const streamUrl = subsonicEndpoint(source.baseUrl, "stream", { id, apiKey });
+    const coverUrl = song.coverArt
+      ? subsonicEndpoint(source.baseUrl, "getCoverArt", { id: song.coverArt, size: "400", apiKey })
+      : undefined;
+
+    return [{
+      id: source.id + ":" + id,
+      providerId: "opensubsonic" as const,
+      providerName: source.name + " · OpenSubsonic",
+      title,
+      artist,
+      album: song.album?.trim() || undefined,
+      durationMs: Math.max(0, Number(song.duration ?? 0)) * 1000,
+      artworkUrl: coverUrl,
+      sourceUrl: source.baseUrl,
+      streamUrl,
+      playbackKind: "audio" as const,
+      tags: uniqueStrings([song.genre ?? ""]),
+      fullTrack: true as const,
+    }];
+  });
+}
+
+function searchDirectAudio(query: string): FullTrackResult[] {
+  const normalizedQuery = fold(query);
+  if (!normalizedQuery) return [];
+
+  return directAudioSources
+    .filter((source) => fold(source.title + " " + source.artist).includes(normalizedQuery) ||
+      normalizedQuery.split(" ").every((part) => fold(source.title + " " + source.artist).includes(part)))
+    .map((source) => ({
+      id: source.id,
+      providerId: "custom-url" as const,
+      providerName: "Мой источник",
+      title: source.title,
+      artist: source.artist,
+      durationMs: 0,
+      sourceUrl: source.sourceUrl,
+      streamUrl: source.url,
+      playbackKind: "audio" as const,
+      tags: [],
+      fullTrack: true as const,
+    }));
+}
+
 export function getMusicProviders(): ProviderHealth[] {
+  const connectedCount = openSubsonicSources.filter((source) => Boolean(getOpenSubsonicSecret(source.id))).length;
+  const savedCount = openSubsonicSources.length;
   return [
     {
       id: "audius",
@@ -322,6 +743,24 @@ export function getMusicProviders(): ProviderHealth[] {
       configured: true,
       state: "ready",
       detail: "Официальный API · полнотрековый стрим",
+    },
+    {
+      id: "youtube",
+      name: "YouTube",
+      configured: Boolean(youtubeApiKey),
+      state: youtubeApiKey ? "ready" : "needs_setup",
+      detail: youtubeApiKey ? "Поиск через YouTube Data API · официальный видеоплеер" : "Пара быстрых примеров доступна · ключ включает общий поиск",
+    },
+    {
+      id: "opensubsonic",
+      name: "OpenSubsonic / Navidrome",
+      configured: connectedCount > 0,
+      state: connectedCount > 0 ? "ready" : "needs_setup",
+      detail: connectedCount > 0
+        ? connectedCount + " подключено"
+        : savedCount > 0
+          ? savedCount + " сохранено · повторно введи API key"
+          : "Подключи свой музыкальный сервер",
     },
     {
       id: "jamendo",
@@ -336,6 +775,13 @@ export function getMusicProviders(): ProviderHealth[] {
       configured: true,
       state: "ready",
       detail: "Полные записи с явно указанной CC / public-domain лицензией",
+    },
+    {
+      id: "custom-url",
+      name: "Мои аудиоссылки",
+      configured: directAudioSources.length > 0,
+      state: directAudioSources.length > 0 ? "ready" : "needs_setup",
+      detail: directAudioSources.length + " пользовательских ссылок",
     },
   ];
 }
@@ -358,10 +804,20 @@ export async function searchFullTrackSources(
   }> = [
     { providerId: "audius", run: () => searchAudius(normalized, signal) },
     { providerId: "internet-archive", run: () => searchInternetArchive(normalized, signal) },
+    { providerId: "custom-url", run: async () => searchDirectAudio(normalized) },
   ];
 
   if (jamendoClientId) {
     tasks.push({ providerId: "jamendo", run: () => searchJamendo(normalized, signal) });
+  }
+  tasks.push({ providerId: "youtube", run: () => searchYouTube(normalized, signal) });
+  for (const source of openSubsonicSources) {
+    if (getOpenSubsonicSecret(source.id)) {
+      tasks.push({
+        providerId: "opensubsonic",
+        run: () => searchOpenSubsonicSource(source, normalized, signal),
+      });
+    }
   }
 
   const settled = await Promise.allSettled(tasks.map((task) => task.run()));
@@ -397,11 +853,14 @@ export function getEquivalentFullTrackCandidates(
   selected: FullTrackResult,
   results: FullTrackResult[],
 ): FullTrackResult[] {
+  if (selected.playbackKind === "youtube") return [selected];
+
   const selectedTitle = fold(selected.title);
   const selectedArtist = fold(selected.artist);
 
   const matches = results.filter((candidate) => {
     if (candidate.providerId === selected.providerId || candidate.id === selected.id) return false;
+    if (candidate.playbackKind === "youtube") return false;
 
     const titleMatches = fold(candidate.title) === selectedTitle;
     const artist = fold(candidate.artist);
