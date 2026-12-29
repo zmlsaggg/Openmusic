@@ -21,7 +21,10 @@ export class AudioComMdundoSource implements IMetadataSource {
   readonly label = "Audio.com / Mdundo style artist pages";
 
   canHandle(input: SourceImportInput): boolean {
-    return input.kind === "html" || (input.kind === "file" && /\.html?$/i.test(input.fileName ?? ""));
+    const identity = (input.sourceUrl ?? input.fileName ?? "").toLocaleLowerCase();
+    return /(?:audio\.com|mdundo\.com)/i.test(identity) ||
+      ((input.kind === "html" || (input.kind === "file" && /\.html?$/i.test(input.fileName ?? ""))) &&
+        /(?:artist-name|data-artist-name|track-card|song-item)/i.test(input.value));
   }
 
   async import(input: SourceImportInput, _context: SourceImportContext): Promise<SourceImportResult> {
