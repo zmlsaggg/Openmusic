@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   AudioLines,
+  ArrowRight,
   ChevronDown,
   Clock3,
   Disc3,
@@ -8,11 +9,16 @@ import {
   Home,
   Library,
   ListMusic,
+  MoreHorizontal,
   Plus,
   Search,
+  Sparkles,
+  ThumbsDown,
   Trash2,
+  Waves,
   X,
 } from "lucide-react";
+import { getTasteTags, recommendTracks } from "./recommendations";
 
 type Variant = {
   id: string;
@@ -29,7 +35,10 @@ type Track = {
   artist: string;
   album: string;
   year: number;
-  cover: string;
+  art: string;
+  tags: string[];
+  moods: string[];
+  popularity: number;
   variants: Variant[];
 };
 
@@ -46,6 +55,7 @@ type QueueItem = {
 
 type Page =
   | "discover"
+  | "wave"
   | "search"
   | "library"
   | "liked"
@@ -60,84 +70,146 @@ type Route = {
 
 const tracks: Track[] = [
   {
-    id: "teardrop",
-    title: "Teardrop",
-    artist: "Massive Attack",
-    album: "Mezzanine",
-    year: 1998,
-    cover: "violet",
+    id: "teardrop", title: "Teardrop", artist: "Massive Attack", album: "Mezzanine", year: 1998, art: "violet",
+    tags: ["trip-hop", "electronic", "downtempo", "alternative"], moods: ["night", "dreamy", "melancholic"], popularity: 98,
     variants: [
-      { id: "t1", name: "Album version", provider: "OpenMusic demo", format: "Lossless · 16-bit", duration: "5:30", access: "Demo" },
-      { id: "t2", name: "Live at the Royal Albert Hall", provider: "OpenMusic demo", format: "High quality", duration: "6:14", access: "Demo" },
-      { id: "t3", name: "Instrumental", provider: "OpenMusic demo", format: "Preview only", duration: "5:30", access: "Preview" },
+      { id: "t1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "5:30", access: "Demo" },
+      { id: "t2", name: "Live at the Royal Albert Hall", provider: "OpenMusic demo", format: "Live", duration: "6:14", access: "Demo" },
+      { id: "t3", name: "Instrumental", provider: "OpenMusic demo", format: "Instrumental", duration: "5:30", access: "Preview" },
     ],
   },
   {
-    id: "after-dark",
-    title: "After Dark",
-    artist: "Mr.Kitty",
-    album: "Time",
-    year: 2014,
-    cover: "amber",
+    id: "after-dark", title: "After Dark", artist: "Mr.Kitty", album: "Time", year: 2014, art: "amber",
+    tags: ["darkwave", "synth-pop", "electronic"], moods: ["night", "melancholic"], popularity: 96,
     variants: [
-      { id: "a1", name: "Album version", provider: "OpenMusic demo", format: "High quality", duration: "4:17", access: "Demo" },
-      { id: "a2", name: "Slowed + reverb", provider: "OpenMusic demo", format: "Preview only", duration: "5:02", access: "Preview" },
+      { id: "a1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:17", access: "Demo" },
+      { id: "a2", name: "Slowed + reverb", provider: "OpenMusic demo", format: "Rework", duration: "5:02", access: "Preview" },
     ],
   },
   {
-    id: "not-in-love",
-    title: "Not in Love",
-    artist: "Crystal Castles, Robert Smith",
-    album: "(III) · Single",
-    year: 2010,
-    cover: "blue",
+    id: "not-in-love", title: "Not in Love", artist: "Crystal Castles, Robert Smith", album: "(III) · Single", year: 2010, art: "blue",
+    tags: ["darkwave", "electronic", "indie", "synth-pop"], moods: ["night", "energetic"], popularity: 91,
     variants: [
-      { id: "n1", name: "Single version", provider: "OpenMusic demo", format: "High quality", duration: "3:42", access: "Demo" },
-      { id: "n2", name: "Live recording", provider: "OpenMusic demo", format: "Preview only", duration: "4:08", access: "Preview" },
+      { id: "n1", name: "Single version", provider: "OpenMusic demo", format: "Single", duration: "3:42", access: "Demo" },
+      { id: "n2", name: "Live recording", provider: "OpenMusic demo", format: "Live", duration: "4:08", access: "Preview" },
     ],
   },
   {
-    id: "enjoy",
-    title: "Enjoy the Silence",
-    artist: "Depeche Mode",
-    album: "Violator",
-    year: 1990,
-    cover: "red",
+    id: "enjoy", title: "Enjoy the Silence", artist: "Depeche Mode", album: "Violator", year: 1990, art: "red",
+    tags: ["synth-pop", "alternative", "electronic", "new wave"], moods: ["night", "dreamy"], popularity: 94,
     variants: [
-      { id: "e1", name: "Album version", provider: "OpenMusic demo", format: "Lossless · 16-bit", duration: "6:12", access: "Demo" },
-      { id: "e2", name: "Single edit", provider: "OpenMusic demo", format: "High quality", duration: "4:15", access: "Demo" },
-      { id: "e3", name: "Live · Devotional Tour", provider: "OpenMusic demo", format: "Preview only", duration: "7:20", access: "Preview" },
+      { id: "e1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "6:12", access: "Demo" },
+      { id: "e2", name: "Single edit", provider: "OpenMusic demo", format: "Single", duration: "4:15", access: "Demo" },
+      { id: "e3", name: "Live · Devotional Tour", provider: "OpenMusic demo", format: "Live", duration: "7:20", access: "Preview" },
     ],
+  },
+  {
+    id: "nightcall", title: "Nightcall", artist: "Kavinsky", album: "OutRun", year: 2013, art: "pink",
+    tags: ["synthwave", "electronic", "synth-pop"], moods: ["night", "dreamy"], popularity: 89,
+    variants: [{ id: "nc1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:18", access: "Demo" }],
+  },
+  {
+    id: "space-song", title: "Space Song", artist: "Beach House", album: "Depression Cherry", year: 2015, art: "lilac",
+    tags: ["dream-pop", "indie", "shoegaze"], moods: ["dreamy", "melancholic", "calm"], popularity: 95,
+    variants: [{ id: "ss1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "5:20", access: "Demo" }],
+  },
+  {
+    id: "roads", title: "Roads", artist: "Portishead", album: "Dummy", year: 1994, art: "sand",
+    tags: ["trip-hop", "downtempo", "alternative"], moods: ["melancholic", "calm", "night"], popularity: 84,
+    variants: [{ id: "r1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "5:02", access: "Demo" }],
+  },
+  {
+    id: "little-dark-age", title: "Little Dark Age", artist: "MGMT", album: "Little Dark Age", year: 2018, art: "gold",
+    tags: ["indie", "synth-pop", "psych-pop"], moods: ["night", "energetic"], popularity: 92,
+    variants: [{ id: "lda1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:59", access: "Demo" }],
+  },
+  {
+    id: "sweater-weather", title: "Sweater Weather", artist: "The Neighbourhood", album: "I Love You.", year: 2013, art: "forest",
+    tags: ["indie", "alternative", "indie-rock"], moods: ["dreamy", "night"], popularity: 90,
+    variants: [{ id: "sw1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:00", access: "Demo" }],
+  },
+  {
+    id: "do-i-wanna-know", title: "Do I Wanna Know?", artist: "Arctic Monkeys", album: "AM", year: 2013, art: "mono",
+    tags: ["indie-rock", "alternative", "rock"], moods: ["night", "energetic"], popularity: 93,
+    variants: [{ id: "dw1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:32", access: "Demo" }],
+  },
+  {
+    id: "resonance", title: "Resonance", artist: "HOME", album: "Odyssey", year: 2014, art: "sunset",
+    tags: ["synthwave", "electronic", "chillwave"], moods: ["dreamy", "calm", "night"], popularity: 88,
+    variants: [{ id: "re1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "3:32", access: "Demo" }],
+  },
+  {
+    id: "after-hours", title: "After Hours", artist: "The Weeknd", album: "After Hours", year: 2020, art: "crimson",
+    tags: ["alternative-r&b", "synth-pop", "electronic"], moods: ["night", "melancholic"], popularity: 97,
+    variants: [{ id: "ah1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "6:01", access: "Demo" }],
+  },
+  {
+    id: "a-forest", title: "A Forest", artist: "The Cure", album: "Seventeen Seconds", year: 1980, art: "moss",
+    tags: ["post-punk", "goth-rock", "alternative"], moods: ["night", "melancholic"], popularity: 85,
+    variants: [{ id: "af1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "5:55", access: "Demo" }],
+  },
+  {
+    id: "genesis", title: "Genesis", artist: "Grimes", album: "Visions", year: 2012, art: "ice",
+    tags: ["electronic", "art-pop", "synth-pop"], moods: ["dreamy", "energetic"], popularity: 83,
+    variants: [{ id: "g1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:15", access: "Demo" }],
+  },
+  {
+    id: "digital-bath", title: "Digital Bath", artist: "Deftones", album: "White Pony", year: 2000, art: "teal",
+    tags: ["alternative-metal", "shoegaze", "alternative"], moods: ["dreamy", "melancholic"], popularity: 86,
+    variants: [{ id: "db1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:15", access: "Demo" }],
+  },
+  {
+    id: "the-perfect-girl", title: "The Perfect Girl", artist: "Mareux", album: "The Perfect Girl", year: 2021, art: "rose",
+    tags: ["darkwave", "post-punk", "synth-pop"], moods: ["night", "melancholic"], popularity: 87,
+    variants: [{ id: "pg1", name: "Single version", provider: "OpenMusic demo", format: "Single", duration: "3:14", access: "Demo" }],
+  },
+  {
+    id: "505", title: "505", artist: "Arctic Monkeys", album: "Favourite Worst Nightmare", year: 2007, art: "plum",
+    tags: ["indie-rock", "alternative", "indie"], moods: ["melancholic", "energetic"], popularity: 92,
+    variants: [{ id: "505a", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:13", access: "Demo" }],
+  },
+  {
+    id: "sunsetz", title: "Sunsetz", artist: "Cigarettes After Sex", album: "Cigarettes After Sex", year: 2017, art: "cloud",
+    tags: ["dream-pop", "indie", "ambient-pop"], moods: ["dreamy", "calm", "melancholic"], popularity: 89,
+    variants: [{ id: "sz1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "3:35", access: "Demo" }],
   },
 ];
 
-const primaryLinks = [
-  { label: "Discover", page: "discover" as Page, href: "#/discover", icon: Home },
-  { label: "Search", page: "search" as Page, href: "#/search", icon: Search },
-  { label: "Your library", page: "library" as Page, href: "#/library", icon: Library },
+const mainLinks = [
+  { label: "Главная", page: "discover" as Page, href: "#/discover", icon: Home },
+  { label: "Моя волна", page: "wave" as Page, href: "#/wave", icon: Waves },
+  { label: "Поиск", page: "search" as Page, href: "#/search", icon: Search },
 ];
 
 const collectionLinks = [
-  { label: "Liked tracks", page: "liked" as Page, href: "#/liked", icon: Heart },
-  { label: "Recently played", page: "history" as Page, href: "#/history", icon: Clock3 },
-  { label: "Playlists", page: "playlists" as Page, href: "#/playlists", icon: ListMusic },
+  { label: "Моя музыка", page: "library" as Page, href: "#/library", icon: Library },
+  { label: "Мне нравится", page: "liked" as Page, href: "#/liked", icon: Heart },
+  { label: "История", page: "history" as Page, href: "#/history", icon: Clock3 },
+  { label: "Плейлисты", page: "playlists" as Page, href: "#/playlists", icon: ListMusic },
+];
+
+const moodFilters = [
+  { id: "", label: "Всё" },
+  { id: "night", label: "Ночь" },
+  { id: "dreamy", label: "Мечтательное" },
+  { id: "calm", label: "Спокойное" },
+  { id: "energetic", label: "Энергичное" },
+  { id: "melancholic", label: "Меланхоличное" },
 ];
 
 function readRoute(): Route {
-  const parts = window.location.hash.replace(/^#\/?/, "").split("/");
+  const parts = window.location.hash.replace(/^#\\/?/, "").split("/");
   const page = parts[0] as Page;
 
   if (page === "playlist" && parts[1]) {
-    return { page: "playlist", playlistId: decodeURIComponent(parts[1]) };
+    try {
+      return { page: "playlist", playlistId: decodeURIComponent(parts[1]) };
+    } catch {
+      return { page: "playlists" };
+    }
   }
 
-  if (
-    page === "search" ||
-    page === "library" ||
-    page === "liked" ||
-    page === "history" ||
-    page === "playlists"
-  ) {
+  if (["wave", "search", "library", "liked", "history", "playlists"].includes(page)) {
     return { page };
   }
 
@@ -157,208 +229,124 @@ function writeStorage(key: string, value: unknown) {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // Storage can be unavailable in private or restricted WebView sessions.
+    // Local storage is optional: restricted WebView sessions can disable it.
   }
 }
 
-type NavigationItemProps = {
+function CoverArt({ track, className = "" }: { track: Track; className?: string }) {
+  return (
+    <div className={"album-art art-" + track.art + (className ? " " + className : "")} aria-hidden="true">
+      <span className="art-shape art-shape-one" />
+      <span className="art-shape art-shape-two" />
+      <span className="art-grain" />
+      <span className="art-mark">{track.artist.split(/[ ,]/)[0].slice(0, 2).toUpperCase()}</span>
+    </div>
+  );
+}
+
+type TrackRowProps = {
+  track: Track;
+  selected: boolean;
+  liked: boolean;
+  reason?: string;
+  onSelect: (track: Track, variant: Variant) => void;
+  onLike: (trackId: string) => void;
+  onDislike: (trackId: string) => void;
+  onAdd: (track: Track, variant: Variant) => void;
+};
+
+function TrackRow({ track, selected, liked, reason, onSelect, onLike, onDislike, onAdd }: TrackRowProps) {
+  const variant = track.variants[0];
+
+  return (
+    <article className={"track-row" + (selected ? " is-selected" : "")}>
+      <button className="row-cover-button" onClick={() => onSelect(track, variant)} aria-label={"Выбрать " + track.title}>
+        <CoverArt track={track} className="row-cover" />
+      </button>
+      <div className="row-info">
+        <button className="row-title" onClick={() => onSelect(track, variant)}>{track.title}</button>
+        <span>{track.artist}</span>
+        {reason && <small>{reason}</small>}
+      </div>
+      <span className="row-album">{track.album}</span>
+      <span className="row-duration">{variant.duration}</span>
+      <div className="row-actions">
+        <button className={"subtle-icon" + (liked ? " is-liked" : "")} onClick={() => onLike(track.id)} aria-label={liked ? "Убрать из любимого" : "Нравится"}>
+          <Heart size={16} fill={liked ? "currentColor" : "none"} />
+        </button>
+        <button className="subtle-icon dislike-action" onClick={() => onDislike(track.id)} aria-label="Не рекомендовать" title="Не моё">
+          <ThumbsDown size={15} />
+        </button>
+        <button className="subtle-icon" onClick={() => onAdd(track, variant)} aria-label="Добавить в очередь" title="В очередь">
+          <Plus size={17} />
+        </button>
+      </div>
+    </article>
+  );
+}
+
+type TrackTileProps = {
+  track: Track;
+  subtitle?: string;
+  onSelect: (track: Track, variant: Variant) => void;
+  onAdd: (track: Track, variant: Variant) => void;
+};
+
+function TrackTile({ track, subtitle, onSelect, onAdd }: TrackTileProps) {
+  return (
+    <article className="track-tile">
+      <div className="tile-art-wrap">
+        <button className="tile-art-button" onClick={() => onSelect(track, track.variants[0])} aria-label={"Выбрать " + track.title}>
+          <CoverArt track={track} className="tile-art" />
+        </button>
+        <button className="tile-add" onClick={() => onAdd(track, track.variants[0])} aria-label="Добавить в очередь">
+          <Plus size={17} />
+        </button>
+      </div>
+      <button className="tile-title" onClick={() => onSelect(track, track.variants[0])}>{track.title}</button>
+      <span className="tile-subtitle">{subtitle ?? track.artist}</span>
+    </article>
+  );
+}
+
+function SectionHeading({ title, href, action = "Все" }: { title: string; href?: string; action?: string }) {
+  return (
+    <div className="section-heading">
+      <h2>{title}</h2>
+      {href && <a href={href}>{action}<ArrowRight size={15} /></a>}
+    </div>
+  );
+}
+
+type NavigationLinkProps = {
   href: string;
   label: string;
   icon: typeof Home;
   active: boolean;
 };
 
-function NavigationItem({ href, label, icon: Icon, active }: NavigationItemProps) {
+function NavigationLink({ href, label, icon: Icon, active }: NavigationLinkProps) {
   return (
-    <a className={"nav-item" + (active ? " active" : "")} href={href} aria-label={label} aria-current={active ? "page" : undefined}>
-      <Icon size={17} />
+    <a className={"nav-link" + (active ? " active" : "")} href={href} aria-current={active ? "page" : undefined}>
+      <Icon size={18} />
       <span>{label}</span>
     </a>
   );
 }
 
-type TrackCardProps = {
-  track: Track;
-  expanded: boolean;
-  selectedVariantId: string;
-  liked: boolean;
-  onSelect: (track: Track, variant: Variant) => void;
-  onToggleExpanded: (trackId: string) => void;
-  onToggleLike: (trackId: string) => void;
-  onAddToQueue: (track: Track, variant: Variant) => void;
-  onRemove?: (trackId: string) => void;
-};
-
-function TrackCard({
-  track,
-  expanded,
-  selectedVariantId,
-  liked,
-  onSelect,
-  onToggleExpanded,
-  onToggleLike,
-  onAddToQueue,
-  onRemove,
-}: TrackCardProps) {
-  return (
-    <article className={"track-card" + (expanded ? " expanded" : "")}>
-      <div className="track-main">
-        <button
-          className={"cover cover-" + track.cover}
-          onClick={() => onSelect(track, track.variants[0])}
-          aria-label={"Select " + track.title}
-        >
-          <Disc3 size={25} />
-        </button>
-
-        <div className="track-copy">
-          <div className="track-heading">
-            <button className="track-title" onClick={() => onToggleExpanded(track.id)} aria-expanded={expanded}>
-              {track.title}
-            </button>
-          </div>
-          <p>
-            <span>{track.artist}</span>
-            <i />
-            <span>{track.album}</span>
-            <i />
-            <span>{track.year}</span>
-          </p>
-        </div>
-
-        <span className="version-total">{track.variants.length} versions</span>
-
-        <button
-          className={"track-action" + (liked ? " liked" : "")}
-          onClick={() => onToggleLike(track.id)}
-          aria-label={liked ? "Remove from liked tracks" : "Add to liked tracks"}
-          title={liked ? "Remove from liked tracks" : "Add to liked tracks"}
-        >
-          <Heart size={17} fill={liked ? "currentColor" : "none"} />
-        </button>
-
-        {onRemove && (
-          <button className="track-action remove-track" onClick={() => onRemove(track.id)} aria-label="Remove from playlist" title="Remove from playlist">
-            <Trash2 size={16} />
-          </button>
-        )}
-
-        <button
-          className="expand-trigger"
-          onClick={() => onToggleExpanded(track.id)}
-          aria-label={expanded ? "Hide versions" : "Show versions"}
-          aria-expanded={expanded}
-        >
-          <ChevronDown size={18} />
-        </button>
-      </div>
-
-      {expanded && (
-        <div className="variants">
-          {track.variants.map((variant) => {
-            const selected = selectedVariantId === variant.id;
-            return (
-              <div className={"variant-row" + (selected ? " selected" : "")} key={variant.id}>
-                <button
-                  className="variant-choice"
-                  onClick={() => onSelect(track, variant)}
-                  aria-pressed={selected}
-                >
-                  <span className="variant-name">
-                    <strong>{variant.name}</strong>
-                    <small>{variant.provider}</small>
-                  </span>
-                  <span className="variant-meta">
-                    <span>{variant.format}</span>
-                    <span className={"access-pill access-" + variant.access.toLowerCase()}>{variant.access}</span>
-                    <span className="duration">{variant.duration}</span>
-                  </span>
-                </button>
-                <button
-                  className="queue-add"
-                  onClick={() => onAddToQueue(track, variant)}
-                  aria-label={"Add " + variant.name + " to queue"}
-                  title="Add to queue"
-                >
-                  <Plus size={15} />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </article>
-  );
-}
-
-type TrackListProps = {
-  items: Track[];
-  selectedVariantId: string;
-  likedIds: string[];
-  expandedTrackId: string;
-  onSelect: (track: Track, variant: Variant) => void;
-  onToggleExpanded: (trackId: string) => void;
-  onToggleLike: (trackId: string) => void;
-  onAddToQueue: (track: Track, variant: Variant) => void;
-  onRemove?: (trackId: string) => void;
-  emptyTitle: string;
-  emptyText: string;
-};
-
-function TrackList({
-  items,
-  selectedVariantId,
-  likedIds,
-  expandedTrackId,
-  onSelect,
-  onToggleExpanded,
-  onToggleLike,
-  onAddToQueue,
-  onRemove,
-  emptyTitle,
-  emptyText,
-}: TrackListProps) {
-  if (items.length === 0) {
-    return (
-      <div className="empty-state">
-        <Disc3 size={24} />
-        <strong>{emptyTitle}</strong>
-        <span>{emptyText}</span>
-      </div>
-    );
-  }
-
-  return (
-    <div className="results-list">
-      {items.map((track) => (
-        <TrackCard
-          key={track.id}
-          track={track}
-          expanded={expandedTrackId === track.id}
-          selectedVariantId={selectedVariantId}
-          liked={likedIds.includes(track.id)}
-          onSelect={onSelect}
-          onToggleExpanded={onToggleExpanded}
-          onToggleLike={onToggleLike}
-          onAddToQueue={onAddToQueue}
-          onRemove={onRemove}
-        />
-      ))}
-    </div>
-  );
-}
-
-
 export default function App() {
   const [route, setRoute] = useState<Route>(() => readRoute());
   const [query, setQuery] = useState("");
-  const [expandedTrackId, setExpandedTrackId] = useState("teardrop");
-  const [selectedTrack, setSelectedTrack] = useState<Track>(tracks[0]);
-  const [selectedVariant, setSelectedVariant] = useState<Variant>(tracks[0].variants[0]);
+  const [mood, setMood] = useState("");
+  const [rotation, setRotation] = useState(0);
+  const [selectedTrackId, setSelectedTrackId] = useState(tracks[0].id);
+  const [selectedVariantId, setSelectedVariantId] = useState(tracks[0].variants[0].id);
   const [likedIds, setLikedIds] = useState<string[]>(() => readStorage("openmusic:liked", []));
+  const [dislikedIds, setDislikedIds] = useState<string[]>(() => readStorage("openmusic:disliked", []));
   const [recentIds, setRecentIds] = useState<string[]>(() => readStorage("openmusic:recent", []));
   const [playlists, setPlaylists] = useState<Playlist[]>(() => readStorage("openmusic:playlists", []));
   const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [queueOpen, setQueueOpen] = useState(false);
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
   const [playlistName, setPlaylistName] = useState("");
 
@@ -376,54 +364,70 @@ export default function App() {
   }, []);
 
   useEffect(() => writeStorage("openmusic:liked", likedIds), [likedIds]);
+  useEffect(() => writeStorage("openmusic:disliked", dislikedIds), [dislikedIds]);
   useEffect(() => writeStorage("openmusic:recent", recentIds), [recentIds]);
   useEffect(() => writeStorage("openmusic:playlists", playlists), [playlists]);
 
+  const selectedTrack = tracks.find((track) => track.id === selectedTrackId) ?? tracks[0];
+  const selectedVariant = selectedTrack.variants.find((variant) => variant.id === selectedVariantId) ?? selectedTrack.variants[0];
   const currentPlaylist = playlists.find((playlist) => playlist.id === route.playlistId);
   const page: Page = route.page === "playlist" && !currentPlaylist ? "playlists" : route.page;
-  const activeCollection = page === "playlist" ? "playlists" : page;
-  const pageTitle = currentPlaylist?.name ?? ({
-    discover: "Discover",
-    search: "Search",
-    library: "Your library",
-    liked: "Liked tracks",
-    history: "Recently played",
-    playlists: "Playlists",
-    playlist: "Playlist",
-  }[page]);
+  const activePage = page === "playlist" ? "playlists" : page;
+  const likedTracks = tracks.filter((track) => likedIds.includes(track.id));
+  const recentTracks = recentIds.map((id) => tracks.find((track) => track.id === id)).filter((track): track is Track => Boolean(track));
+  const playlistTrackIds = playlists.flatMap((playlist) => playlist.trackIds);
+  const playlistTracks = (currentPlaylist?.trackIds ?? []).map((id) => tracks.find((track) => track.id === id)).filter((track): track is Track => Boolean(track));
+
+  const recommendations = useMemo(
+    () => recommendTracks(
+      tracks,
+      { likedIds, recentIds, dislikedIds, playlistIds: playlistTrackIds },
+      { mood, limit: 18, rotation },
+    ),
+    [likedIds, recentIds, dislikedIds, playlistTrackIds.join("|"), mood, rotation],
+  );
+
+  const tasteTags = useMemo(
+    () => getTasteTags(tracks, { likedIds, recentIds, dislikedIds, playlistIds: playlistTrackIds }),
+    [likedIds, recentIds, dislikedIds, playlistTrackIds.join("|")],
+  );
 
   const filteredTracks = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
     if (!term) return tracks;
-
     return tracks.filter((track) =>
-      [track.title, track.artist, track.album, ...track.variants.map((variant) => variant.name)]
+      [track.title, track.artist, track.album, ...track.tags, ...track.variants.map((variant) => variant.name)]
         .join(" ")
         .toLocaleLowerCase()
         .includes(term),
     );
   }, [query]);
 
-  const likedTracks = tracks.filter((track) => likedIds.includes(track.id));
-  const recentTracks = recentIds
-    .map((id) => tracks.find((track) => track.id === id))
-    .filter((track): track is Track => Boolean(track));
-  const playlistTracks = (currentPlaylist?.trackIds ?? [])
-    .map((id) => tracks.find((track) => track.id === id))
-    .filter((track): track is Track => Boolean(track));
-  const selectedTrackIsLiked = likedIds.includes(selectedTrack.id);
+  const pageTitle = currentPlaylist?.name ?? ({
+    discover: "Главная",
+    wave: "Моя волна",
+    search: "Поиск",
+    library: "Моя музыка",
+    liked: "Мне нравится",
+    history: "История",
+    playlists: "Плейлисты",
+    playlist: "Плейлист",
+  }[page]);
 
-  function selectVariant(track: Track, variant: Variant) {
-    setSelectedTrack(track);
-    setSelectedVariant(variant);
-    setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 30));
-    setExpandedTrackId(track.id);
+  function selectTrack(track: Track, variant: Variant) {
+    setSelectedTrackId(track.id);
+    setSelectedVariantId(variant.id);
+    setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 40));
   }
 
   function toggleLike(trackId: string) {
-    setLikedIds((items) =>
-      items.includes(trackId) ? items.filter((id) => id !== trackId) : [trackId, ...items],
-    );
+    setLikedIds((items) => items.includes(trackId) ? items.filter((id) => id !== trackId) : [trackId, ...items]);
+    setDislikedIds((items) => items.filter((id) => id !== trackId));
+  }
+
+  function dislikeTrack(trackId: string) {
+    setDislikedIds((items) => items.includes(trackId) ? items : [trackId, ...items]);
+    setLikedIds((items) => items.filter((id) => id !== trackId));
   }
 
   function addToQueue(track: Track, variant: Variant) {
@@ -468,31 +472,37 @@ export default function App() {
     window.location.hash = "#/playlists";
   }
 
-  function renderTrackList(items: Track[], emptyTitle: string, emptyText: string, onRemove?: (trackId: string) => void) {
+  function renderTrackRows(items: Track[], reasons?: Map<string, string>) {
+    if (!items.length) {
+      return <div className="empty-state"><Disc3 size={27} /><strong>Пока здесь пусто</strong></div>;
+    }
+
     return (
-      <TrackList
-        items={items}
-        selectedVariantId={selectedVariant.id}
-        likedIds={likedIds}
-        expandedTrackId={expandedTrackId}
-        onSelect={selectVariant}
-        onToggleExpanded={(id) => setExpandedTrackId((current) => current === id ? "" : id)}
-        onToggleLike={toggleLike}
-        onAddToQueue={addToQueue}
-        onRemove={onRemove}
-        emptyTitle={emptyTitle}
-        emptyText={emptyText}
-      />
+      <div className="track-list">
+        {items.map((track) => (
+          <TrackRow
+            key={track.id}
+            track={track}
+            selected={selectedTrack.id === track.id}
+            liked={likedIds.includes(track.id)}
+            reason={reasons?.get(track.id)}
+            onSelect={selectTrack}
+            onLike={toggleLike}
+            onDislike={dislikeTrack}
+            onAdd={addToQueue}
+          />
+        ))}
+      </div>
     );
   }
 
-  function renderPlaylists() {
+  function renderPlaylistIndex() {
     return (
       <>
         <div className="playlist-toolbar">
-          <span>{playlists.length} {playlists.length === 1 ? "playlist" : "playlists"}</span>
+          <span>{playlists.length} {playlists.length === 1 ? "плейлист" : "плейлистов"}</span>
           <button className="primary-button" onClick={() => setCreatingPlaylist((value) => !value)}>
-            <Plus size={16} /> New playlist
+            <Plus size={16} /> Создать плейлист
           </button>
         </div>
 
@@ -502,32 +512,24 @@ export default function App() {
               autoFocus
               value={playlistName}
               onChange={(event) => setPlaylistName(event.target.value)}
-              placeholder="Playlist name"
-              aria-label="Playlist name"
+              placeholder="Название плейлиста"
+              aria-label="Название плейлиста"
               maxLength={60}
             />
-            <button className="primary-button" type="submit" disabled={!playlistName.trim()}>Create</button>
-            <button className="track-action" type="button" onClick={() => setCreatingPlaylist(false)} aria-label="Cancel">
-              <X size={17} />
-            </button>
+            <button className="primary-button" type="submit" disabled={!playlistName.trim()}>Создать</button>
+            <button className="icon-button" type="button" onClick={() => setCreatingPlaylist(false)} aria-label="Отмена"><X size={17} /></button>
           </form>
         )}
 
         {playlists.length === 0 ? (
-          <div className="empty-state">
-            <ListMusic size={24} />
-            <strong>No playlists yet</strong>
-            <span>Create one to keep tracks together.</span>
-          </div>
+          <div className="empty-state"><ListMusic size={27} /><strong>Создайте первый плейлист</strong></div>
         ) : (
           <div className="playlist-grid">
-            {playlists.map((playlist) => (
-              <a className="playlist-card" href={"#/playlist/" + encodeURIComponent(playlist.id)} key={playlist.id}>
-                <div className="playlist-art"><ListMusic size={25} /></div>
-                <div>
-                  <strong>{playlist.name}</strong>
-                  <span>{playlist.trackIds.length} {playlist.trackIds.length === 1 ? "track" : "tracks"}</span>
-                </div>
+            {playlists.map((playlist, index) => (
+              <a className={"playlist-card playlist-art-" + (index % 4)} href={"#/playlist/" + encodeURIComponent(playlist.id)} key={playlist.id}>
+                <div className="playlist-card-art"><ListMusic size={26} /></div>
+                <div><strong>{playlist.name}</strong><span>{playlist.trackIds.length} треков</span></div>
+                <ArrowRight size={16} />
               </a>
             ))}
           </div>
@@ -536,218 +538,281 @@ export default function App() {
     );
   }
 
+  const recommendationReasons = new Map(recommendations.map((item) => [item.track.id, item.reason]));
+  const quickPicks = recommendations.slice(0, 6).map((item) => item.track);
+  const moodPicks = tracks.filter((track) => mood ? track.moods.includes(mood) : track.moods.includes("night")).slice(0, 8);
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <a className="brand" href="#/discover" aria-label="OpenMusic home">
+        <a className="brand" href="#/discover" aria-label="OpenMusic — главная">
           <span className="brand-mark"><AudioLines size={21} /></span>
           <span>open<span className="brand-light">music</span></span>
         </a>
 
-        <nav className="nav-list" aria-label="Main navigation">
-          {primaryLinks.map((item) => (
-            <NavigationItem
-              key={item.page}
-              href={item.href}
-              label={item.label}
-              icon={item.icon}
-              active={activeCollection === item.page}
-            />
+        <nav className="nav-group" aria-label="Навигация">
+          {mainLinks.map((item) => (
+            <NavigationLink key={item.page} href={item.href} label={item.label} icon={item.icon} active={activePage === item.page} />
           ))}
         </nav>
 
-        <div className="divider" />
-
-        <nav className="nav-list collection-list" aria-label="Your collection">
+        <div className="sidebar-divider" />
+        <div className="sidebar-caption">ТВОЯ МУЗЫКА</div>
+        <nav className="nav-group" aria-label="Коллекция">
           {collectionLinks.map((item) => (
-            <NavigationItem
-              key={item.page}
-              href={item.href}
-              label={item.label}
-              icon={item.icon}
-              active={activeCollection === item.page}
-            />
+            <NavigationLink key={item.page} href={item.href} label={item.label} icon={item.icon} active={activePage === item.page} />
           ))}
+        </nav>
+
+        <div className="sidebar-divider" />
+        <div className="sidebar-caption sidebar-playlists-heading">
+          <span>ПЛЕЙЛИСТЫ</span>
+          <button className="icon-button" onClick={() => { window.location.hash = "#/playlists"; setCreatingPlaylist(true); }} aria-label="Создать плейлист"><Plus size={15} /></button>
+        </div>
+        <nav className="sidebar-playlists">
+          {playlists.slice(0, 5).map((playlist) => (
+            <a href={"#/playlist/" + encodeURIComponent(playlist.id)} key={playlist.id} className={route.playlistId === playlist.id ? "active" : ""}>
+              <ListMusic size={15} /><span>{playlist.name}</span>
+            </a>
+          ))}
+          {!playlists.length && <span className="sidebar-empty">Плейлистов пока нет</span>}
         </nav>
 
         <div className="sidebar-bottom">
+          {tasteTags.length > 0 && (
+            <div className="taste-card">
+              <div className="taste-card-head"><Sparkles size={14} /> ВАШ ВКУС</div>
+              <div className="taste-tags">{tasteTags.slice(0, 3).map((tag) => <span key={tag}>{tag}</span>)}</div>
+            </div>
+          )}
           <div className="profile">
             <div className="profile-avatar">O</div>
-            <div><strong>Guest</strong><span>Local profile</span></div>
+            <div><strong>Гость</strong><span>Данные хранятся на устройстве</span></div>
+            <MoreHorizontal size={17} />
           </div>
         </div>
       </aside>
 
       <main className="main">
-        <div className="content">
-          <div className="page-heading">
-            <h1>{pageTitle}</h1>
-            {page === "playlist" && currentPlaylist && (
-              <button className="text-button delete-playlist" onClick={deletePlaylist}>
-                <Trash2 size={15} /> Delete playlist
-              </button>
-            )}
-          </div>
+        <header className="topbar">
+          <div className="topbar-label">{pageTitle}</div>
+          <label className="global-search">
+            <Search size={17} />
+            <input
+              value={query}
+              onChange={(event) => { setQuery(event.target.value); if (page !== "search") window.location.hash = "#/search"; }}
+              onFocus={() => { if (page !== "search") window.location.hash = "#/search"; }}
+              placeholder="Трек, исполнитель или альбом"
+              aria-label="Поиск музыки"
+            />
+            {query && <button type="button" onClick={() => setQuery("")} aria-label="Очистить поиск"><X size={15} /></button>}
+          </label>
+          <div className="topbar-actions"><div className="top-avatar">O</div></div>
+        </header>
 
-          {page === "discover" && renderTrackList(tracks, "Nothing to show", "The catalogue is empty.")}
-          
+        <div className="content">
+          {page === "discover" && (
+            <>
+              <section className="hero-banner">
+                <div className="hero-copy">
+                  <span className="hero-kicker"><span /> OPENMUSIC SELECTS</span>
+                  <h1>Музыка<br /><em>в твоём ритме.</em></h1>
+                  <p>Подборки, новые версии и треки, которые могут тебе понравиться.</p>
+                  <div className="hero-actions">
+                    <a className="hero-primary" href="#/wave"><Waves size={16} /> Моя волна</a>
+                    <a className="hero-secondary" href="#/search">Найти музыку <ArrowRight size={15} /></a>
+                  </div>
+                </div>
+                <div className="hero-art" aria-hidden="true">
+                  <div className="hero-sun" />
+                  <div className="hero-orbit hero-orbit-a" />
+                  <div className="hero-orbit hero-orbit-b" />
+                  <div className="hero-disc"><AudioLines size={39} /></div>
+                  <div className="hero-sticker">SIDE A<br />NIGHT DRIVE</div>
+                </div>
+                <div className="hero-index">01 <span>/</span> 04</div>
+              </section>
+
+              <section className="home-section">
+                <SectionHeading title="Подобрали для тебя" href="#/wave" action="Вся волна" />
+                <div className="shelf">
+                  {quickPicks.slice(0, 6).map((track) => (
+                    <TrackTile key={track.id} track={track} onSelect={selectTrack} onAdd={addToQueue} />
+                  ))}
+                </div>
+              </section>
+
+              <section className="home-section">
+                <SectionHeading title="Выбери настроение" />
+                <div className="mood-grid">
+                  {moodFilters.slice(1).map((item, index) => (
+                    <button
+                      className={"mood-card mood-card-" + index + (mood === item.id ? " active" : "")}
+                      key={item.id}
+                      onClick={() => { setMood(item.id); window.location.hash = "#/wave"; }}
+                    >
+                      <span>{item.label}</span><ArrowRight size={16} />
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section className="home-section">
+                <SectionHeading title="Под это настроение" href="#/wave" action="Ещё" />
+                <div className="shelf shelf-compact">
+                  {moodPicks.slice(0, 5).map((track) => (
+                    <TrackTile key={track.id} track={track} onSelect={selectTrack} onAdd={addToQueue} />
+                  ))}
+                </div>
+              </section>
+
+              {recentTracks.length > 0 && (
+                <section className="home-section">
+                  <SectionHeading title="Недавно выбирал" href="#/history" />
+                  <div className="shelf shelf-compact">
+                    {recentTracks.slice(0, 6).map((track) => (
+                      <TrackTile key={track.id} track={track} onSelect={selectTrack} onAdd={addToQueue} />
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+
+          {page === "wave" && (
+            <>
+              <div className="wave-intro">
+                <div>
+                  <div className="wave-kicker"><Waves size={16} /> OPENMUSIC RADIO</div>
+                  <h1>Моя волна</h1>
+                  <p>{tasteTags.length ? "Подстраиваем подборку под твои лайки и историю." : "Выбирай треки — волна постепенно поймёт твой вкус."}</p>
+                </div>
+                <button className="refresh-button" onClick={() => setRotation((value) => value + 3)}><Sparkles size={16} /> Обновить</button>
+              </div>
+
+              <div className="mood-filter-row">
+                {moodFilters.map((item) => (
+                  <button className={mood === item.id ? "active" : ""} key={item.id} onClick={() => setMood(item.id)}>{item.label}</button>
+                ))}
+              </div>
+
+              <div className="recommendation-summary">
+                <div><Sparkles size={17} /><span>{tasteTags.length ? "Учитываем твои предпочтения" : "Подборка для знакомства"}</span></div>
+                <span>{recommendations.length} треков</span>
+              </div>
+
+              {recommendations.length
+                ? renderTrackRows(recommendations.map((item) => item.track), recommendationReasons)
+                : <div className="empty-state"><Heart size={25} /><strong>В этой подборке пока нет треков</strong><button className="text-button" onClick={() => setMood("")}>Сбросить настроение</button></div>}
+            </>
+          )}
+
           {page === "search" && (
             <>
-              <label className="search-box">
+              <div className="page-intro"><h1>Поиск</h1><span>{query ? filteredTracks.length + " результатов" : "Весь каталог"}</span></div>
+              <label className="search-large">
                 <Search size={19} />
-                <input
-                  autoFocus
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Track, artist, album or version"
-                  aria-label="Search music"
-                />
-                {query && (
-                  <button className="clear-search" onClick={() => setQuery("")} aria-label="Clear search">
-                    <X size={17} />
-                  </button>
-                )}
+                <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Что будем искать?" autoFocus />
+                {query && <button onClick={() => setQuery("")} aria-label="Очистить"><X size={17} /></button>}
               </label>
-              <div className="search-count">{filteredTracks.length} {filteredTracks.length === 1 ? "result" : "results"}</div>
-              {renderTrackList(filteredTracks, "No matches", "Try another title, artist or version.")}
+              {!query && <div className="search-hints"><span>Популярное:</span>{["trip-hop", "darkwave", "synthwave", "indie"].map((tag) => <button key={tag} onClick={() => setQuery(tag)}>{tag}</button>)}</div>}
+              {renderTrackRows(filteredTracks)}
             </>
           )}
 
           {page === "library" && (
-            <div className="library-grid">
-              <a href="#/liked" className="library-card">
-                <div className="library-icon liked-icon"><Heart size={21} /></div>
-                <div><strong>Liked tracks</strong><span>{likedTracks.length} tracks</span></div>
-                <ChevronDown size={17} />
-              </a>
-              <a href="#/history" className="library-card">
-                <div className="library-icon history-icon"><Clock3 size={21} /></div>
-                <div><strong>Recently played</strong><span>{recentTracks.length} tracks</span></div>
-                <ChevronDown size={17} />
-              </a>
-              <a href="#/playlists" className="library-card">
-                <div className="library-icon playlist-icon"><ListMusic size={21} /></div>
-                <div><strong>Playlists</strong><span>{playlists.length} playlists</span></div>
-                <ChevronDown size={17} />
-              </a>
-            </div>
+            <>
+              <div className="page-intro"><h1>Моя музыка</h1></div>
+              <div className="library-grid">
+                <a href="#/liked" className="library-card"><div className="library-card-icon liked-icon"><Heart size={22} /></div><div><strong>Мне нравится</strong><span>{likedTracks.length} треков</span></div><ArrowRight size={17} /></a>
+                <a href="#/history" className="library-card"><div className="library-card-icon history-icon"><Clock3 size={22} /></div><div><strong>История</strong><span>{recentTracks.length} треков</span></div><ArrowRight size={17} /></a>
+                <a href="#/playlists" className="library-card"><div className="library-card-icon playlists-icon"><ListMusic size={22} /></div><div><strong>Плейлисты</strong><span>{playlists.length} подборок</span></div><ArrowRight size={17} /></a>
+              </div>
+              {recentTracks.length > 0 && <section className="home-section"><SectionHeading title="Недавно выбирал" href="#/history" />{renderTrackRows(recentTracks.slice(0, 8))}</section>}
+            </>
           )}
 
-          {page === "liked" && renderTrackList(
-            likedTracks,
-            "No liked tracks",
-            "Use the heart button beside a track to save it here.",
+          {page === "liked" && (
+            <>
+              <div className="page-intro"><h1>Мне нравится</h1><span>{likedTracks.length} треков</span></div>
+              {renderTrackRows(likedTracks)}
+            </>
           )}
 
-          {page === "history" && renderTrackList(
-            recentTracks,
-            "Nothing played yet",
-            "Choose a track or a version and it will appear here.",
+          {page === "history" && (
+            <>
+              <div className="page-intro"><h1>История</h1><span>{recentTracks.length} треков</span></div>
+              {renderTrackRows(recentTracks)}
+            </>
           )}
 
-          {page === "playlists" && renderPlaylists()}
+          {page === "playlists" && (
+            <>
+              <div className="page-intro"><h1>Плейлисты</h1></div>
+              {renderPlaylistIndex()}
+            </>
+          )}
 
           {page === "playlist" && currentPlaylist && (
             <>
-              <div className="playlist-detail-head">
-                <a href="#/playlists" className="text-button">All playlists</a>
-                <span>{playlistTracks.length} {playlistTracks.length === 1 ? "track" : "tracks"}</span>
+              <div className="page-intro">
+                <div><a className="back-link" href="#/playlists">← Все плейлисты</a><h1>{currentPlaylist.name}</h1><span>{playlistTracks.length} треков</span></div>
+                <button className="delete-playlist" onClick={deletePlaylist}><Trash2 size={15} /> Удалить</button>
               </div>
-              {renderTrackList(
-                playlistTracks,
-                "This playlist is empty",
-                "Add tracks from the catalogue below.",
-                removeTrackFromPlaylist,
-              )}
-              <section className="add-tracks">
-                <h2>Add tracks</h2>
-                {tracks.filter((track) => !currentPlaylist.trackIds.includes(track.id)).map((track) => (
-                  <div className="add-track-row" key={track.id}>
-                    <div className={"mini-cover cover-" + track.cover}><Disc3 size={17} /></div>
-                    <div><strong>{track.title}</strong><span>{track.artist}</span></div>
-                    <button className="track-action" onClick={() => addTrackToPlaylist(track.id)} aria-label={"Add " + track.title}>
-                      <Plus size={17} />
-                    </button>
-                  </div>
-                ))}
+              {renderTrackRows(playlistTracks)}
+              <section className="home-section add-to-playlist">
+                <SectionHeading title="Добавить треки" />
+                {renderTrackRows(tracks.filter((track) => !currentPlaylist.trackIds.includes(track.id)))}
               </section>
             </>
           )}
         </div>
       </main>
 
-      <aside className="player-panel">
-        <div className="panel-heading"><span>SELECTED</span><span className="demo-label">DEMO</span></div>
-        <div className="now-art">
-          <div className={"record record-" + selectedTrack.cover}>
-            <div className="record-label"><AudioLines size={22} /></div>
-          </div>
-          <div className="art-halo" />
-        </div>
-
-        <div className="now-track">
-          <div>
-            <strong>{selectedTrack.title}</strong>
-            <span>{selectedTrack.artist}</span>
-          </div>
-          <button
-            className={selectedTrackIsLiked ? "liked" : ""}
-            aria-label={selectedTrackIsLiked ? "Remove from liked tracks" : "Add to liked tracks"}
-            onClick={() => toggleLike(selectedTrack.id)}
-          >
-            <Heart size={18} fill={selectedTrackIsLiked ? "currentColor" : "none"} />
+      <footer className="player-bar">
+        <div className="player-track">
+          <CoverArt track={selectedTrack} className="player-cover" />
+          <div className="player-track-copy"><strong>{selectedTrack.title}</strong><span>{selectedTrack.artist}</span></div>
+          <button className={"player-like" + (likedIds.includes(selectedTrack.id) ? " active" : "")} onClick={() => toggleLike(selectedTrack.id)} aria-label="Нравится">
+            <Heart size={17} fill={likedIds.includes(selectedTrack.id) ? "currentColor" : "none"} />
           </button>
         </div>
-
-        <div className="now-version">
-          <span>VERSION</span>
-          <strong>{selectedVariant.name}</strong>
-          <small>{selectedVariant.provider} · {selectedVariant.access}</small>
+        <div className="player-center">
+          <div className="player-state"><span className="player-live-dot" /> Источник не подключён</div>
+          <div className="player-line"><span /></div>
         </div>
-
-        <button className="queue-current" onClick={() => addToQueue(selectedTrack, selectedVariant)}>
-          <Plus size={16} /> Add to queue
-        </button>
-
-        <div className="queue-panel">
-          <div className="queue-title">
-            <strong>Queue</strong>
-            <span>{queue.length}</span>
-          </div>
-          {queue.length === 0 ? (
-            <div className="queue-empty">Queue is empty</div>
-          ) : (
-            <div className="queue-list">
-              {queue.map((item, index) => {
-                const track = tracks.find((entry) => entry.id === item.trackId);
-                const variant = track?.variants.find((entry) => entry.id === item.variantId);
-                if (!track || !variant) return null;
-                return (
-                  <div className="queue-item" key={item.trackId + "-" + item.variantId + "-" + index}>
-                    <button onClick={() => selectVariant(track, variant)}>
-                      <strong>{track.title}</strong>
-                      <span>{variant.name}</span>
-                    </button>
-                    <button className="queue-remove" onClick={() => setQueue((items) => items.filter((_, itemIndex) => itemIndex !== index))} aria-label="Remove from queue">
-                      <X size={14} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+        <div className="player-end">
+          <button onClick={() => addToQueue(selectedTrack, selectedVariant)}><Plus size={16} /> В очередь</button>
+          <button className={queueOpen ? "active" : ""} onClick={() => setQueueOpen((value) => !value)} aria-label="Открыть очередь"><ListMusic size={18} /><span>{queue.length}</span></button>
         </div>
-      </aside>
+      </footer>
 
-      <nav className="mobile-nav" aria-label="Main navigation">
-        {[...primaryLinks, ...collectionLinks].map((item) => (
-          <NavigationItem
-            key={item.page}
-            href={item.href}
-            label={item.page === "library" ? "Library" : item.page === "liked" ? "Liked" : item.page === "history" ? "History" : item.label}
-            icon={item.icon}
-            active={activeCollection === item.page}
-          />
+      {queueOpen && (
+        <aside className="queue-drawer">
+          <div className="queue-drawer-head"><h2>Очередь</h2><button className="icon-button" onClick={() => setQueueOpen(false)} aria-label="Закрыть"><X size={17} /></button></div>
+          {queue.length === 0 ? <div className="queue-empty">Очередь пуста</div> : queue.map((item, index) => {
+            const track = tracks.find((entry) => entry.id === item.trackId);
+            const variant = track?.variants.find((entry) => entry.id === item.variantId);
+            if (!track || !variant) return null;
+            return (
+              <div className="queue-drawer-row" key={item.trackId + item.variantId + index}>
+                <button onClick={() => selectTrack(track, variant)}><strong>{track.title}</strong><span>{track.artist} · {variant.name}</span></button>
+                <button className="icon-button" onClick={() => setQueue((items) => items.filter((_, itemIndex) => itemIndex !== index))} aria-label="Убрать из очереди"><X size={14} /></button>
+              </div>
+            );
+          })}
+        </aside>
+      )}
+
+      <nav className="mobile-nav" aria-label="Основная навигация">
+        {[
+          { label: "Главная", page: "discover" as Page, href: "#/discover", icon: Home },
+          { label: "Волна", page: "wave" as Page, href: "#/wave", icon: Waves },
+          { label: "Поиск", page: "search" as Page, href: "#/search", icon: Search },
+          { label: "Музыка", page: "library" as Page, href: "#/library", icon: Library },
+          { label: "Любимое", page: "liked" as Page, href: "#/liked", icon: Heart },
+        ].map((item) => (
+          <NavigationLink key={item.page} href={item.href} label={item.label} icon={item.icon} active={activePage === item.page} />
         ))}
       </nav>
     </div>
