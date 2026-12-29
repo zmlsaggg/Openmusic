@@ -114,35 +114,18 @@ type YouTubeVideoItem = {
   status?: { embeddable?: boolean; privacyStatus?: string };
 };
 
-type SoundCloudTrack = {
-  id?: number;
-  urn?: string;
-  title?: string;
-  duration?: number;
-  genre?: string;
-  tag_list?: string;
-  artwork_url?: string;
-  permalink_url?: string;
-  access?: "playable" | "preview" | "blocked" | string;
-  streamable?: boolean;
-  user?: { username?: string };
-};
-
 const AUDIUS_API = "https://api.audius.co/v1";
 const JAMENDO_API = "https://api.jamendo.com/v3.0";
 const ARCHIVE_API = "https://archive.org";
 const YOUTUBE_API = "https://www.googleapis.com/youtube/v3";
 const JAMENDO_STORAGE_KEY = "openmusic:jamendo-client-id";
 const YOUTUBE_KEY_STORAGE = "openmusic:youtube-api-key";
-const SOUNDCLOUD_TOKEN_STORAGE = "openmusic:soundcloud-access-token";
-const SOUNDCLOUD_API = "https://api.soundcloud.com";
 const OPENSUBSONIC_CONFIG_KEY = "openmusic:opensubsonic-sources";
 const OPENSUBSONIC_SECRET_PREFIX = "openmusic:opensubsonic-key:";
 const DIRECT_AUDIO_KEY = "openmusic:direct-audio-sources";
 
 let jamendoClientId = readLocalSetting(JAMENDO_STORAGE_KEY);
 let youtubeApiKey = readSessionSetting(YOUTUBE_KEY_STORAGE);
-let soundCloudAccessToken = readSessionSetting(SOUNDCLOUD_TOKEN_STORAGE);
 let openSubsonicSources = readLocalJson<OpenSubsonicSource[]>(OPENSUBSONIC_CONFIG_KEY, []);
 let directAudioSources = readLocalJson<DirectAudioSource[]>(DIRECT_AUDIO_KEY, []);
 const openSubsonicSecrets = new Map<string, string>();
@@ -211,21 +194,8 @@ export function hasYouTubeApiKey(): boolean {
   return Boolean(youtubeApiKey);
 }
 
-export function setSoundCloudAccessToken(value: string): boolean {
-  const token = value.trim();
-  if (token.length > 4000) return false;
-  soundCloudAccessToken = token;
-  try {
-    if (token) window.sessionStorage.setItem(SOUNDCLOUD_TOKEN_STORAGE, token);
-    else window.sessionStorage.removeItem(SOUNDCLOUD_TOKEN_STORAGE);
-  } catch {
-    return Boolean(token);
-  }
-  return true;
-}
-
-export function hasSoundCloudAccessToken(): boolean {
-  return Boolean(soundCloudAccessToken);
+export function getYouTubeApiKey(): string {
+  return youtubeApiKey;
 }
 
 export function getOpenSubsonicSources(): OpenSubsonicSource[] {
@@ -572,51 +542,6 @@ async function searchInternetArchive(query: string, signal?: AbortSignal): Promi
     .filter((track): track is FullTrackResult => Boolean(track));
 }
 
-async function searchSoundCloud(query: string, signal?: AbortSignal): Promise<FullTrackResult[]> {
-  if (!soundCloudAccessToken) return [];
-
-  const url = new URL(SOUNDCLOUD_API + "/tracks");
-  url.searchParams.set("q", query);
-  url.searchParams.set("access", "playable");
-  url.searchParams.set("limit", "20");
-  url.searchParams.set("linked_partitioning", "true");
-
-  const response = await readJson<SoundCloudTrack[] | { collection?: SoundCloudTrack[] }>(
-    url.toString(),
-    signal,
-    { Authorization: "OAuth " + soundCloudAccessToken },
-  );
-  const tracks = Array.isArray(response) ? response : (response.collection ?? []);
-
-  return tracks.flatMap((track) => {
-    const id = String(track.id ?? track.urn ?? "");
-    const title = track.title?.trim() ?? "";
-    const artist = track.user?.username?.trim() ?? "";
-    const sourceUrl = safeHttpUrl(track.permalink_url);
-
-    // The API explicitly distinguishes playable tracks from previews and blocked content.
-    if (!id || !title || !artist || !sourceUrl || track.access !== "playable") return [];
-
-    return [{
-      id,
-      providerId: "soundcloud" as const,
-      providerName: "SoundCloud · официальный плеер",
-      title,
-      artist,
-      durationMs: Math.max(0, Number(track.duration ?? 0)),
-      artworkUrl: safeHttpUrl(track.artwork_url),
-      sourceUrl,
-      streamUrl: sourceUrl,
-      playbackKind: "soundcloud" as const,
-      tags: uniqueStrings([
-        track.genre ?? "",
-        ...(track.tag_list ?? "").split(/[;,]/),
-      ]),
-      fullTrack: true as const,
-    }];
-  });
-}
-
 function parseYouTubeDuration(value: string | undefined): number {
   const match = value?.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
   if (!match) return 0;
@@ -834,9 +759,9 @@ export function getMusicProviders(): ProviderHealth[] {
     {
       id: "soundcloud",
       name: "SoundCloud",
-      configured: Boolean(soundCloudAccessToken),
-      state: soundCloudAccessToken ? "ready" : "needs_setup",
-      detail: soundCloudAccessToken ? "Поиск playable-треков · официальный виджет" : "Нужен токен приложения SoundCloud",
+      configured: true,
+      state: "ready",
+      detail: "Публичный oEmbed и Widget · без платного API-ключа",
     },
     {
       id: "opensubsonic",
@@ -898,9 +823,6 @@ export async function searchFullTrackSources(
     tasks.push({ providerId: "jamendo", run: () => searchJamendo(normalized, signal) });
   }
   tasks.push({ providerId: "youtube", run: () => searchYouTube(normalized, signal) });
-  if (soundCloudAccessToken) {
-    tasks.push({ providerId: "soundcloud", run: () => searchSoundCloud(normalized, signal) });
-  }
   for (const source of openSubsonicSources) {
     if (getOpenSubsonicSecret(source.id)) {
       tasks.push({

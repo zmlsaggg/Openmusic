@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   AudioLines,
   ArrowRight,
@@ -36,8 +36,7 @@ import {
   setJamendoClientId,
   setYouTubeApiKey,
   hasYouTubeApiKey,
-  setSoundCloudAccessToken,
-  hasSoundCloudAccessToken,
+  getYouTubeApiKey,
   getOpenSubsonicSources,
   connectOpenSubsonicSource,
   removeOpenSubsonicSource,
@@ -50,6 +49,9 @@ import {
   type MusicSourceId,
   type ProviderSearchResult,
 } from "./providers";
+import { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
+import { PopularityEngine } from "./catalog/PopularityEngine";
+import type { ImportedCollection, ImportedTrack, SourceImportInput } from "./catalog/types";
 
 type Variant = {
   id: string;
@@ -94,11 +96,14 @@ type Page =
   | "history"
   | "playlists"
   | "playlist"
-  | "settings";
+  | "settings"
+  | "imports"
+  | "artist";
 
 type Route = {
   page: Page;
   playlistId?: string;
+  artistName?: string;
 };
 
 const tracks: Track[] = [
@@ -219,6 +224,7 @@ const collectionLinks = [
   { label: "Мне нравится", page: "liked" as Page, href: "#/liked", icon: Heart },
   { label: "История", page: "history" as Page, href: "#/history", icon: Clock3 },
   { label: "Плейлисты", page: "playlists" as Page, href: "#/playlists", icon: ListMusic },
+  { label: "Перенос музыки", page: "imports" as Page, href: "#/imports", icon: ArrowRight },
 ];
 
 const moodFilters = [
@@ -242,7 +248,15 @@ function readRoute(): Route {
     }
   }
 
-  if (["wave", "search", "library", "liked", "history", "playlists", "settings"].includes(page)) {
+  if (page === "artist" && parts[1]) {
+    try {
+      return { page: "artist", artistName: decodeURIComponent(parts[1]) };
+    } catch {
+      return { page: "imports" };
+    }
+  }
+
+  if (["wave", "search", "library", "liked", "history", "playlists", "settings", "imports"].includes(page)) {
     return { page };
   }
 
@@ -428,9 +442,19 @@ export default function App() {
   const [profileName, setProfileName] = useState<string>(() => readStorage("openmusic:profile-name", "Гость"));
   const [youtubeKeyInput, setYoutubeKeyInput] = useState("");
   const [youtubeKeyConfigured, setYoutubeKeyConfigured] = useState(hasYouTubeApiKey());
-  const [soundCloudTokenInput, setSoundCloudTokenInput] = useState("");
-  const [soundCloudConfigured, setSoundCloudConfigured] = useState(hasSoundCloudAccessToken());
   const [soundCloudTrack, setSoundCloudTrack] = useState<FullTrackResult | null>(null);
+  const catalogAggregatorRef = useRef(new CatalogAggregatorService());
+  const popularityEngineRef = useRef(new PopularityEngine());
+  const [importedCollections, setImportedCollections] = useState<ImportedCollection[]>(() => readStorage("openmusic:imported-collections", []));
+  const [importedLocalPlays, setImportedLocalPlays] = useState<Record<string, number>>(() => readStorage("openmusic:imported-local-plays", {}));
+  const [importFormat, setImportFormat] = useState("auto");
+  const [importValue, setImportValue] = useState("");
+  const [importFileName, setImportFileName] = useState("");
+  const [importSourceUrl, setImportSourceUrl] = useState("");
+  const [yandexTokenInput, setYandexTokenInput] = useState("");
+  const [importBusy, setImportBusy] = useState(false);
+  const [importFeedback, setImportFeedback] = useState("");
+  const [resolvingImportedId, setResolvingImportedId] = useState("");
   const [openSubsonicName, setOpenSubsonicName] = useState("");
   const [openSubsonicUrl, setOpenSubsonicUrl] = useState("");
   const [openSubsonicKey, setOpenSubsonicKey] = useState("");
@@ -473,6 +497,40 @@ export default function App() {
   useEffect(() => writeStorage("openmusic:recent", recentIds), [recentIds]);
   useEffect(() => writeStorage("openmusic:playlists", playlists), [playlists]);
   useEffect(() => writeStorage("openmusic:profile-name", profileName.trim() || "Гость"), [profileName]);
+  useEffect(() => writeStorage("openmusic:imported-collections", importedCollections), [importedCollections]);
+  useEffect(() => writeStorage("openmusic:imported-local-plays", importedLocalPlays), [importedLocalPlays]);
+
+  const selectedArtistName = route.page === "artist" ? route.artistName ?? "" : "";
+  const importedCatalogTracks = useMemo(() => {
+    const merged = new Map<string, ImportedTrack>();
+    for (const collection of importedCollections) {
+      for (const track of collection.tracks) {
+        const key = track.artist.trim().toLocaleLowerCase() + "::" + track.title.trim().toLocaleLowerCase();
+        const existing = merged.get(key);
+        if (!existing) {
+          merged.set(key, track);
+        } else {
+          const sources = [...existing.sources];
+          for (const source of track.sources) {
+            if (!sources.some((item) => item.id === source.id && item.platform === source.platform)) sources.push(source);
+          }
+          merged.set(key, { ...existing, sources });
+        }
+      }
+    }
+    return [...merged.values()];
+  }, [importedCollections]);
+  const rankedImportedTracks = useMemo(
+    () => popularityEngineRef.current.rank(importedCatalogTracks, importedLocalPlays),
+    [importedCatalogTracks, importedLocalPlays],
+  );
+  const importedArtists = useMemo(
+    () => popularityEngineRef.current.artists(importedCatalogTracks, importedLocalPlays),
+    [importedCatalogTracks, importedLocalPlays],
+  );
+  const selectedImportedArtist = importedArtists.find(
+    (artist) => artist.name.toLocaleLowerCase() === selectedArtistName.toLocaleLowerCase(),
+  );
 
   const selectedTrack = tracks.find((track) => track.id === selectedTrackId) ?? tracks[0];
   const selectedVariant = selectedTrack.variants.find((variant) => variant.id === selectedVariantId) ?? selectedTrack.variants[0];
@@ -566,6 +624,8 @@ export default function App() {
     playlists: "Плейлисты",
     playlist: "Плейлист",
     settings: "Профиль и источники",
+    imports: "Перенос музыки",
+    artist: selectedArtistName,
   }[page]);
 
   function recordProviderStartup(providerId: string, elapsedMs: number) {
@@ -737,25 +797,6 @@ export default function App() {
     }
   }
 
-  function configureSoundCloud(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (setSoundCloudAccessToken(soundCloudTokenInput)) {
-      setSoundCloudConfigured(Boolean(soundCloudTokenInput.trim()));
-      setSoundCloudTokenInput("");
-      setJamendoConfigVersion((version) => version + 1);
-    }
-  }
-
-  function disconnectSoundCloud() {
-    setSoundCloudAccessToken("");
-    setSoundCloudConfigured(false);
-    setSoundCloudTrack(null);
-    setCurrentFullTrack((current) => current?.providerId === "soundcloud" ? null : current);
-    setStreamStatus("idle");
-    setStreamMessage("");
-    setJamendoConfigVersion((version) => version + 1);
-  }
-
   async function addOpenSubsonic(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setOpenSubsonicBusy(true);
@@ -806,6 +847,190 @@ export default function App() {
     removeDirectAudioSource(sourceId);
     setDirectAudioItems(getDirectAudioSources());
     setJamendoConfigVersion((version) => version + 1);
+  }
+
+  async function handleImportFile(event: ChangeEvent<HTMLInputElement>) {
+    const inputElement = event.currentTarget;
+    const file = inputElement.files?.[0];
+    if (!file) return;
+    try {
+      setImportValue(await file.text());
+      setImportFileName(file.name);
+      setImportFormat(/\.html?$/i.test(file.name) ? "universal-html" : "spotify-export");
+      setImportFeedback("Файл загружен. Проверь источник и нажми «Перенести».");
+    } catch {
+      setImportFeedback("Не удалось прочитать выбранный файл.");
+    }
+    inputElement.value = "";
+  }
+
+  async function runCatalogImport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!importValue.trim()) {
+      setImportFeedback("Добавь ссылку, JSON/CSV или HTML.");
+      return;
+    }
+
+    setImportBusy(true);
+    setImportFeedback("Читаю источник и проверяю доступность...");
+    try {
+      const htmlSource = ["universal-html", "mp3-archive-metadata", "artist-catalog-html"].includes(importFormat);
+      const values = /^https?:\/\//i.test(importValue.trim()) && /\r?\n/.test(importValue.trim())
+        ? importValue.split(/\r?\n/).map((value) => value.trim()).filter(Boolean)
+        : [importValue.trim()];
+      if (htmlSource && values.some((value) => /^https?:\/\//i.test(value))) {
+        throw new Error("Браузер не может читать произвольные HTML-сайты без разрешения CORS. Сохрани страницу как HTML и загрузи файл; исходную ссылку добавь в поле URL страницы.");
+      }
+
+      const context = {
+        youtubeApiKey: getYouTubeApiKey() || undefined,
+        yandexToken: yandexTokenInput.trim() || undefined,
+      };
+      const inputs: SourceImportInput[] = values.map((value) => {
+        const isUrl = /^https?:\/\//i.test(value);
+        return {
+          kind: htmlSource ? "html" : isUrl ? "url" : importFileName ? "file" : "text",
+          value,
+          fileName: importFileName || undefined,
+          sourceUrl: importSourceUrl.trim() || undefined,
+        };
+      });
+      const attempts = await Promise.allSettled(inputs.map((input) =>
+        importFormat === "auto"
+          ? catalogAggregatorRef.current.import(input, context)
+          : catalogAggregatorRef.current.importFrom(importFormat, input, context),
+      ));
+      const collections = attempts
+        .filter((result): result is PromiseFulfilledResult<ImportedCollection> => result.status === "fulfilled")
+        .map((result) => result.value);
+      const failures = attempts.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+      if (!collections.length) {
+        const first = failures[0]?.reason;
+        throw first instanceof Error ? first : new Error("Ни один источник не вернул треки.");
+      }
+
+      setImportedCollections((items) => [...collections.reverse(), ...items]);
+      const trackCount = collections.reduce((sum, collection) => sum + collection.tracks.length, 0);
+      const activeCount = collections.reduce(
+        (sum, collection) => sum + collection.tracks.filter((track) => track.sources.some((source) => source.state === "active")).length,
+        0,
+      );
+      setImportFeedback(
+        "Импортировано " + trackCount + " треков из " + collections.length + " источников. " +
+        activeCount + " треков имеют активный источник." +
+        (failures.length ? " Не удалось импортировать: " + failures.length + "." : ""),
+      );
+      setImportValue("");
+      setImportFileName("");
+      setImportSourceUrl("");
+    } catch (error) {
+      setImportFeedback(error instanceof Error ? error.message : "Не удалось импортировать источник.");
+    } finally {
+      setImportBusy(false);
+    }
+  }
+
+  function deleteImportedCollection(collectionId: string) {
+    setImportedCollections((items) => items.filter((item) => item.id !== collectionId));
+  }
+
+  function countImportedPlay(trackId: string) {
+    setImportedLocalPlays((items) => ({ ...items, [trackId]: (items[trackId] ?? 0) + 1 }));
+  }
+
+  async function playImportedTrack(track: ImportedTrack) {
+    setResolvingImportedId(track.id);
+    setStreamStatus("connecting");
+    setStreamMessage("Ищем доступную версию: " + track.title);
+    try {
+      const preferred = track.sources.find((source) => source.state === "active" && source.platform === "soundcloud" && source.embedUrl);
+      const youtube = track.sources.find((source) => source.state === "active" && source.platform === "youtube" && source.embedUrl);
+      const media = track.sources.find((source) => source.state === "active" && source.mediaUrl);
+
+      if (preferred) {
+        const fullTrack: FullTrackResult = {
+          id: preferred.id,
+          providerId: "soundcloud",
+          providerName: "SoundCloud · официальный Widget",
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          durationMs: track.durationMs ?? 0,
+          artworkUrl: track.artworkUrl,
+          sourceUrl: preferred.url,
+          streamUrl: preferred.url,
+          playbackKind: "soundcloud",
+          tags: [],
+          fullTrack: true,
+        };
+        await playFullTrack(fullTrack, []);
+        countImportedPlay(track.id);
+        return;
+      }
+
+      if (youtube) {
+        const parsed = new URL(youtube.url);
+        const videoId = parsed.searchParams.get("v") ?? (parsed.hostname === "youtu.be" ? parsed.pathname.slice(1) : "");
+        if (videoId) {
+          const fullTrack: FullTrackResult = {
+            id: videoId,
+            providerId: "youtube",
+            providerName: "YouTube · официальный плеер",
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            durationMs: track.durationMs ?? 0,
+            artworkUrl: track.artworkUrl,
+            sourceUrl: youtube.url,
+            streamUrl: youtube.url,
+            playbackKind: "youtube",
+            youtubeVideoId: videoId,
+            tags: [],
+            fullTrack: true,
+          };
+          await playFullTrack(fullTrack, []);
+          countImportedPlay(track.id);
+          return;
+        }
+      }
+
+      if (media?.mediaUrl) {
+        const fullTrack: FullTrackResult = {
+          id: media.id,
+          providerId: "custom-url",
+          providerName: media.label,
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          durationMs: track.durationMs ?? 0,
+          artworkUrl: track.artworkUrl,
+          sourceUrl: media.url,
+          streamUrl: media.mediaUrl,
+          playbackKind: "audio",
+          licenseUrl: media.licenseUrl,
+          tags: [],
+          fullTrack: true,
+        };
+        await playFullTrack(fullTrack, []);
+        countImportedPlay(track.id);
+        return;
+      }
+
+      const result = await searchFullTrackSources(track.artist + " " + track.title);
+      const match = findBestTrackMatchForQuery(track.artist + " " + track.title, result.tracks);
+      if (match) {
+        await playFullTrack(match, result.tracks);
+        countImportedPlay(track.id);
+      } else {
+        setStreamStatus("error");
+        setStreamMessage("Не нашёл бесплатную версию. Открой оригинальную страницу источника из списка.");
+      }
+    } catch (error) {
+      setStreamStatus("error");
+      setStreamMessage(error instanceof Error ? error.message : "Не удалось воспроизвести трек.");
+    } finally {
+      setResolvingImportedId("");
+    }
   }
 
   function togglePlayback() {
@@ -1246,6 +1471,190 @@ export default function App() {
             </>
           )}
 
+
+          {page === "imports" && (
+            <>
+              <div className="page-intro">
+                <div><h1>Перенос музыки</h1><span>Собери свои плейлисты из Spotify, Яндекс Музыки, SoundCloud и YouTube в одну библиотеку</span></div>
+              </div>
+
+              <section className="settings-panel import-panel">
+                <div className="settings-panel-title"><ListMusic size={18} /><div><strong>Импорт плейлиста или каталога</strong><span>Сохраняем названия, артистов, обложки и ссылки на оригинальные источники — не копируем чужое аудио</span></div></div>
+                <form className="import-form" onSubmit={(event) => { void runCatalogImport(event); }}>
+                  <label className="settings-field">
+                    <span>Тип источника</span>
+                    <select value={importFormat} onChange={(event) => setImportFormat(event.target.value)}>
+                      <option value="auto">Определить автоматически</option>
+                      <option value="spotify-export">Spotify · официальный JSON / CSV экспорт</option>
+                      <option value="yandex-public-playlist">Яндекс Музыка · публичный плейлист</option>
+                      <option value="soundcloud-embed">SoundCloud · публичный трек / плейлист</option>
+                      <option value="youtube-playlist">YouTube / YouTube Music · видео / плейлист</option>
+                      <option value="mp3-archive-metadata">HTML-каталог / архив MP3 · только метаданные</option>
+                      <option value="artist-catalog-html">Каталог артиста · Audio.com / Mdundo стиль</option>
+                      <option value="universal-html">Любой HTML · Schema.org / OpenGraph</option>
+                    </select>
+                  </label>
+                  <label className="settings-field">
+                    <span>Ссылка, JSON/CSV или HTML</span>
+                    <textarea
+                      value={importValue}
+                      onChange={(event) => setImportValue(event.target.value)}
+                      placeholder="Вставь ссылку на публичный плейлист или содержимое экспортированного файла…"
+                      rows={5}
+                    />
+                  </label>
+                  <div className="import-form-row">
+                    <label className="settings-field">
+                      <span>Или выбери файл</span>
+                      <input type="file" accept=".json,.csv,.txt,.html,.htm" onChange={(event) => { void handleImportFile(event); }} />
+                    </label>
+                    <label className="settings-field">
+                      <span>URL исходной HTML-страницы (опционально)</span>
+                      <input type="url" value={importSourceUrl} onChange={(event) => setImportSourceUrl(event.target.value)} placeholder="https://example.com/artist" />
+                    </label>
+                  </div>
+                  {importFileName && <p className="settings-feedback">Файл: {importFileName}</p>}
+                  <label className="settings-field">
+                    <span>Яндекс OAuth token (опционально, только для закрытых плейлистов)</span>
+                    <input type="password" autoComplete="off" value={yandexTokenInput} onChange={(event) => setYandexTokenInput(event.target.value)} placeholder="Оставь пустым для публичного плейлиста" />
+                  </label>
+                  <div className="import-actions">
+                    <button className="primary-button" type="submit" disabled={importBusy || !importValue.trim()}>
+                      {importBusy ? "Импортируем…" : "Перенести в OpenMusic"}
+                    </button>
+                    <a className="import-secondary-link" href="https://www.spotify.com/account/privacy/" target="_blank" rel="noreferrer">Запросить экспорт Spotify <ExternalLink size={13} /></a>
+                  </div>
+                  {importFeedback && <p className="settings-feedback">{importFeedback}</p>}
+                  <p className="settings-note">Spotify: запроси официальный экспорт в JSON/CSV в настройках приватности аккаунта и загрузи файл сюда. Это работает без Spotify Premium API. SoundCloud: публичные ссылки читаются через бесплатный oEmbed/Widget. YouTube: видео импортируется без ключа, для публичного плейлиста используется бесплатная дневная квота YouTube Data API. Яндекс: публичные плейлисты импортируются через открытый metadata endpoint; CORS и приватность плейлиста могут ограничить доступ.</p>
+                </form>
+              </section>
+
+              {importedCollections.length > 0 && (
+                <section className="home-section import-collections-section">
+                  <SectionHeading title="Импортированные коллекции" action={String(importedCollections.length) + " источников"} />
+                  <div className="import-collection-list">
+                    {importedCollections.map((collection) => (
+                      <article className="import-collection-card" key={collection.id}>
+                        <div>
+                          <strong>{collection.name}</strong>
+                          <span>{collection.platform.toLocaleUpperCase()} · {collection.tracks.length} треков · {new Date(collection.importedAt).toLocaleDateString()}</span>
+                        </div>
+                        {collection.sourceUrl && <a href={collection.sourceUrl} target="_blank" rel="noreferrer" aria-label="Открыть исходный плейлист"><ExternalLink size={15} /></a>}
+                        <button className="subtle-icon" onClick={() => deleteImportedCollection(collection.id)} aria-label="Удалить импорт"><Trash2 size={15} /></button>
+                        {collection.notes?.map((note, index) => <small key={index}>{note}</small>)}
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {importedArtists.length > 0 && (
+                <section className="home-section">
+                  <SectionHeading title="Artists" action="Сортировка по популярности" />
+                  <div className="imported-artists-grid">
+                    {importedArtists.map((artist) => (
+                      <a className="imported-artist-card" href={"#/artist/" + encodeURIComponent(artist.name)} key={artist.name}>
+                        <span className="imported-artist-avatar">
+                          {artist.avatarUrl ? <img src={artist.avatarUrl} alt="" loading="lazy" /> : artist.name.slice(0, 1).toLocaleUpperCase()}
+                        </span>
+                        <strong>{artist.name}</strong>
+                        <small>{artist.trackCount} треков · {Math.round(artist.totalPopularity)} score</small>
+                      </a>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {rankedImportedTracks.length > 0 && (
+                <section className="home-section">
+                  <SectionHeading title="Общий импортированный каталог" action={String(rankedImportedTracks.length) + " треков"} />
+                  <div className="imported-track-list">
+                    {rankedImportedTracks.map((track) => {
+                      const artistChips = importedArtists
+                        .filter((artist) => artist.tracks.some((item) => item.id === track.id))
+                        .sort((first, second) => second.totalPopularity - first.totalPopularity);
+                      return (
+                        <article className="imported-track-card" key={track.id}>
+                          <div className="imported-track-main">
+                            {track.artworkUrl
+                              ? <img className="imported-track-cover" src={track.artworkUrl} alt="" loading="lazy" />
+                              : <div className="imported-track-cover imported-track-cover-empty"><AudioLines size={22} /></div>}
+                            <div className="imported-track-copy">
+                              <strong>{track.title}</strong>
+                              <span>{track.artist}{track.album ? " · " + track.album : ""}</span>
+                              <small>{track.sources.map((source) => source.label).join(" · ")}</small>
+                            </div>
+                            <div className="imported-track-stat"><strong>{Math.round(track.totalPopularity)}</strong><small>score</small></div>
+                            <button className="primary-button imported-play-button" onClick={() => { void playImportedTrack(track); }} disabled={resolvingImportedId === track.id}>
+                              <Play size={14} fill="currentColor" /> {resolvingImportedId === track.id ? "Ищем…" : "Play"}
+                            </button>
+                          </div>
+                          <div className="imported-track-artists">
+                            <span>Artists</span>
+                            {artistChips.map((artist) => (
+                              <a href={"#/artist/" + encodeURIComponent(artist.name)} className="artist-chip" key={artist.name} title={"Popularity " + Math.round(artist.totalPopularity)}>
+                                <span>{artist.avatarUrl ? <img src={artist.avatarUrl} alt="" loading="lazy" /> : artist.name.slice(0, 1).toLocaleUpperCase()}</span>
+                                {artist.name}
+                              </a>
+                            ))}
+                          </div>
+                          <div className="imported-track-sources">
+                            {track.sources.map((source) => (
+                              <a href={source.url} target="_blank" rel="noreferrer" key={source.platform + source.id} className={"imported-source-pill " + source.state}>
+                                {source.platform} · {source.state === "active" ? "active" : source.state === "degraded" ? "degraded" : "inactive"}
+                              </a>
+                            ))}
+                            <small>{track.localPlays} local plays</small>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+
+          {page === "artist" && (
+            <>
+              <div className="page-intro artist-profile-intro">
+                <div>
+                  <a className="back-link" href="#/imports">← Перенос музыки</a>
+                  <h1>{selectedImportedArtist?.name ?? selectedArtistName}</h1>
+                  <span>{selectedImportedArtist ? selectedImportedArtist.trackCount + " треков · popularity " + Math.round(selectedImportedArtist.totalPopularity) : "Артист не найден в импортированной библиотеке"}</span>
+                </div>
+                {selectedImportedArtist?.avatarUrl && <img src={selectedImportedArtist.avatarUrl} alt="" />}
+              </div>
+              {selectedImportedArtist && (
+                <div className="imported-track-list">
+                  {selectedImportedArtist.tracks.map((track) => (
+                    <article className="imported-track-card" key={track.id}>
+                      <div className="imported-track-main">
+                        {track.artworkUrl
+                          ? <img className="imported-track-cover" src={track.artworkUrl} alt="" loading="lazy" />
+                          : <div className="imported-track-cover imported-track-cover-empty"><AudioLines size={22} /></div>}
+                        <div className="imported-track-copy">
+                          <strong>{track.title}</strong><span>{track.artist}</span>
+                          <small>{track.sources.map((source) => source.label).join(" · ")}</small>
+                        </div>
+                        <button className="primary-button imported-play-button" onClick={() => { void playImportedTrack(track); }} disabled={resolvingImportedId === track.id}>
+                          <Play size={14} fill="currentColor" /> {resolvingImportedId === track.id ? "Ищем…" : "Play"}
+                        </button>
+                      </div>
+                      <div className="imported-track-sources">
+                        {track.sources.map((source) => (
+                          <a href={source.url} target="_blank" rel="noreferrer" key={source.platform + source.id} className={"imported-source-pill " + source.state}>
+                            {source.platform} · {source.state}
+                          </a>
+                        ))}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
           {page === "settings" && (
             <>
               <div className="page-intro settings-intro">
@@ -1283,7 +1692,7 @@ export default function App() {
                     </label>
                     <button className="primary-button" type="submit" disabled={!youtubeKeyInput.trim()}>Подключить</button>
                   </form>
-                  <p className="settings-note">Создай ключ в <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noreferrer">Google Cloud Console</a> и включи YouTube Data API v3. Ограничь ключ этим API и своим доменом. Для обычного поиска используется квота API; ключ хранится только до закрытия приложения. Плеер остаётся встроенным плеером YouTube.</p>
+                  <p className="settings-note">Ключ YouTube Data API v3 бесплатен в пределах стандартной дневной квоты Google; платный тариф не нужен. Ограничь ключ только YouTube Data API и своим доменом. Для одного видео API-ключ не нужен — используется публичный oEmbed; ключ требуется только для импорта списков видео. Плеер остаётся встроенным проигрывателем YouTube.</p>
                   <div className="quick-source-examples">
                     <button type="button" onClick={() => { setQuery("Платина Король"); window.location.hash = "#/search"; }}>Платина — Король</button>
                     <button type="button" onClick={() => { setQuery("MORGENSHTERN Cadillac"); window.location.hash = "#/search"; }}>MORGENSHTERN — Cadillac</button>
@@ -1291,16 +1700,9 @@ export default function App() {
                 </div>
 
                 <div className="settings-subsection">
-                  <div className="settings-subhead"><AudioLines size={17} /><div><strong>SoundCloud · полный каталог</strong><span>Поиск только треков со статусом playable, воспроизведение через официальный SoundCloud Widget</span></div></div>
-                  <form className="settings-inline-form" onSubmit={configureSoundCloud}>
-                    <label className="settings-field">
-                      <span>SoundCloud OAuth access token</span>
-                      <input type="password" autoComplete="off" value={soundCloudTokenInput} onChange={(event) => setSoundCloudTokenInput(event.target.value)} placeholder={soundCloudConfigured ? "Токен подключён на эту сессию" : "Вставь access token"} />
-                    </label>
-                    <button className="primary-button" type="submit" disabled={!soundCloudTokenInput.trim()}>Подключить</button>
-                  </form>
-                  {soundCloudConfigured && <button className="provider-disconnect" type="button" onClick={disconnectSoundCloud}>Отключить SoundCloud</button>}
-                  <p className="settings-note">Нужен токен приложения SoundCloud Developer. Регистрация приложения сейчас требует Artist Pro. Создай приложение на <a href="https://developers.soundcloud.com/" target="_blank" rel="noreferrer">SoundCloud Developers</a> и получи OAuth token через официальный поток. Токен хранится только в текущей сессии; срок жизни access token около часа. SoundCloud возвращает статус playable/preview/blocked — OpenMusic показывает только playable, а проигрывание идёт через официальный виджет с автором и ссылкой на оригинал.</p>
+                  <div className="settings-subhead"><AudioLines size={17} /><div><strong>SoundCloud · публичный импорт</strong><span>Без платного Developer API и без токена</span></div></div>
+                  <p className="settings-note">Вставь публичную ссылку на трек или плейлист в разделе «Перенос музыки». OpenMusic использует бесплатный oEmbed и официальный Widget API, чтобы прочитать доступные метаданные и встроить оригинальный проигрыватель. Закрытые или удалённые треки не будут импортированы.</p>
+                  <a className="manage-sources-link" href="#/imports"><Link2 size={14} /> Импортировать SoundCloud <ArrowRight size={14} /></a>
                 </div>
 
                 <div className="settings-subsection">
@@ -1526,6 +1928,7 @@ export default function App() {
           { label: "Поиск", page: "search" as Page, href: "#/search", icon: Search },
           { label: "Музыка", page: "library" as Page, href: "#/library", icon: Library },
           { label: "Любимое", page: "liked" as Page, href: "#/liked", icon: Heart },
+          { label: "Перенос", page: "imports" as Page, href: "#/imports", icon: ListMusic },
           { label: "Профиль", page: "settings" as Page, href: "#/settings", icon: Settings },
         ].map((item) => (
           <NavigationLink key={item.page} href={item.href} label={item.label} icon={item.icon} active={activePage === item.page} />

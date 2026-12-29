@@ -1,83 +1,81 @@
 # Architecture
 
-## Goal
+## Current client
 
-Keep OpenMusic independent from any single music service. The client searches one combined catalogue across official API providers, user-owned music servers and direct audio URLs explicitly supplied by the user.
+OpenMusic is a React + TypeScript + Vite application wrapped by Tauri 2 for Windows. The browser client owns the local profile, preferences, playlists, imported collections, queue and player state.
 
-~~~text
-React / PWA / Tauri clients
-          |
-   Unified source registry
-     /      |       |       \
- Audius  Jamendo  YouTube  Internet Archive
-          |
-  User-owned server adapters
-    /                  \
-OpenSubsonic         Direct URL
-          |
-    Playback router
-          |
-   Local library + queue
-~~~
+## Catalog aggregator
 
-The server-side catalog API and PostgreSQL index remain planned. Initial live integrations run in the browser and stream media directly from the provider or server; OpenMusic does not proxy or store media.
-
-## Client
-
-- React + TypeScript + Vite.
-- Tauri 2 wraps the same frontend in a native Windows desktop window; NSIS produces the installable EXE.
-- Local profile name, library, likes, history, playlists and recommendation preferences.
-- Source settings support multiple OpenSubsonic servers, official provider credentials and user-supplied direct audio links.
-- Demo catalogue cards search live providers when selected; demo metadata is never presented as an actual playable file.
-
-## Provider adapters
-
-Each adapter declares its capabilities and operational rules. Implementations live in apps/web/src/providers.ts:
-
-- Audius: official read-only search and streamable-track endpoint.
-- Jamendo: official v3 API and per-track Creative Commons metadata.
-- Internet Archive: item metadata search restricted to explicit Creative Commons/public-domain licences.
-- YouTube: official Data API v3 search plus an official YouTube iframe player. Video streams are never extracted.
-- SoundCloud: official API search filtered to playable tracks, with playback in the SoundCloud Widget and no media-stream extraction.
-- OpenSubsonic: user-entered server URLs, API-key connection checks, search3 discovery and stream media retrieval. Compatible implementations such as Navidrome can be added as separate instances.
-- Direct URL: a user-entered HTTP(S) stream URL and local metadata. No site crawling or path enumeration.
-
-Server display names and base URLs are stored locally. User server API keys remain in session memory/session storage and are re-entered after a full restart. YouTube and SoundCloud tokens are session-only. Jamendo Client ID is stored locally.
-
-## Playback router
-
-- Search enabled API providers and connected user servers concurrently.
-- Group audio fallback variants only when normalized title, artist and duration agree.
-- Start with the selected source.
-- Switch to an equivalent audio provider on a real playback error or a 12-second startup timeout.
-- Record real playback startup time only where provider terms permit it.
-- Do not run synthetic pings against Audius: its API Terms prohibit monitoring availability/performance or benchmarking.
-- Use the official YouTube embedded player for YouTube results. The audio fallback router never extracts YouTube media URLs.
-- Do not proxy or store media files.
-
-The router never substitutes a different song simply because it is similar.
-
-## Catalogue API (planned)
-
-- Fastify API for search, track details, source status and cross-device user library.
-- PostgreSQL stores canonical artists, recordings, albums, variants, provider records, availability and provenance.
-- A provider-specific ID is never treated as a global track ID.
-- Search combines indexed results with optional live provider search.
-- Candidate variants are grouped using normalized title/artist, duration tolerance and identifiers such as ISRC when available.
-
-## Planned layout
+The current client-side catalog aggregator lives under apps/web/src/catalog/:
 
 ~~~text
-apps/
-  web/                 React web client / PWA
-  desktop/             planned Tauri shell
-  mobile/              planned Capacitor shell
-services/
-  catalog-api/         planned HTTP API
-  indexer/             planned scheduled indexing
-packages/
-  core/                shared catalogue and provider types
-  player/              planned shared player package
-  provider-sdk/        planned adapter contract
-docs/
+IMetadataSource
+    |
+    +-- SpotifyExportSource
+    +-- YandexPlaylistSource
+    +-- SoundCloudEmbedSource
+    +-- YouTubePlaylistSource
+    +-- UniversalHtmlSource
+    +-- Mp3ArchiveSource
+    +-- AudioComMdundoSource
+    |
+CatalogAggregatorService
+    |
+    +-- source health / validation
+    +-- Artist + Title normalization
+    +-- duplicate merge / provenance
+    +-- PopularityEngine
+    |
+Imported collections -> Artists -> Artist profile -> Playback router
 ~~~
+
+### Source adapters
+
+- Spotify: user-owned JSON/CSV export. Metadata and links only.
+- Yandex: public playlist metadata via the web playlist endpoint; optional user-supplied OAuth token for private lists.
+- SoundCloud: public oEmbed plus official Widget API getSounds; no paid Developer API.
+- YouTube: public single-video oEmbed and playlistItems via the free standard Data API quota; official iframe player.
+- Universal HTML: Schema.org, JSON-LD and OpenGraph parser for user-supplied HTML.
+- MP3 archive: explicitly declared metadata cards; direct media only for explicit CC/public-domain licenses.
+- Audio.com/Mdundo style pages: artist and track-card metadata parser.
+
+### Catalog records
+
+Each imported track includes:
+- normalized artist/title and a stable local identifier;
+- album, duration and artwork where available;
+- one or more source records with platform, original URL, embed URL or permitted media URL;
+- source health (active, degraded, inactive);
+- local play count and external metrics.
+
+The provider's ID is not a canonical track ID. Duplicate recordings are combined by normalized Artist + Title; source provenance is preserved.
+
+### Validation
+
+- Metadata and links are checked after import.
+- HEAD is preferred for source pages; a single-byte Range GET is used for permitted media when HEAD is unsupported.
+- 401/403/404/410/5xx and empty results disable a source.
+- CORS and network denials are marked degraded, not conclusively dead.
+- Direct media is accepted only with explicit CC/public-domain permission and a non-zero response length.
+
+### PopularityEngine
+
+totalPopularity is:
+
+~~~text
+local plays + weighted metrics from active external sources
+~~~
+
+Only metrics from active sources contribute. degraded and inactive sources contribute zero. Artists are sorted by the summed popularity of their imported tracks and have a profile route.
+
+## Playback
+
+SoundCloud and YouTube remain in their own official embedded players. Licensed CC/public-domain URLs and user-owned Navidrome streams use the browser audio element. The existing free providers (Audius and Internet Archive) continue to search/play through their documented interfaces.
+
+## Browser constraints
+
+The UI does not have permission to crawl arbitrary third-party websites. The generic HTML/archive adapters therefore parse a locally uploaded HTML snapshot or pasted HTML. The user can add the original page URL separately. Public Yandex/YouTube endpoints are fetched directly, but their access may be changed by provider-side CORS/API policies.
+
+## Planned backend evolution
+
+The catalog aggregation logic is currently TypeScript and client-side. A future server-side deployment can move the same IMetadataSource contract behind a controlled API, add scheduled indexing and PostgreSQL canonical entities, and isolate source fetches with SSRF protection. It must continue to respect provider terms and licences.

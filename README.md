@@ -1,23 +1,78 @@
 # OpenMusic
 
-**One search. Many versions. Multiple sources.**
+**One library. Your playlists from multiple music platforms.**
 
-OpenMusic is a multi-source music discovery and playback client. It can play full-length tracks from supported provider APIs, official embedded players, your own music servers and direct stream URLs you add yourself.
+OpenMusic is a multi-source music library and transfer client. It imports playlists and metadata from services you already use, merges duplicate recordings, ranks tracks and artists, and opens playback in the original provider's supported player.
 
-## Current capabilities
+## Free transfer integrations
 
-- Modern React/Vite client and Windows desktop app built with Tauri 2.
-- Full-track provider search: Audius, Jamendo and licensed Internet Archive audio.
-- Official YouTube search and embedded playback (requires your own YouTube Data API v3 key for general search).
-- SoundCloud public-track search through its official API, filtered to fully playable tracks, with playback in the official SoundCloud widget. Requires an application access token.
-- OpenSubsonic/Navidrome-compatible music server connections. Add multiple servers and search their personal libraries.
-- Add direct audio URLs that you own or are authorized to play.
-- Local profile, likes, history, playlists and recommendation preferences.
-- Demo catalogue cards search live providers when selected; they are not fake playable audio files.
-- Source selection and fallback are based on matching recordings and actual playback errors.
-- OpenMusic never downloads, proxies or mirrors third-party audio.
+| Platform | Import method | Paid dependency |
+| --- | --- | --- |
+| Spotify | Upload the JSON/CSV files from your official Spotify account data export | None. No Spotify Web API or Premium requirement |
+| Yandex Music | Import a public playlist URL; an optional user token can be supplied for private playlists | No paid developer API |
+| SoundCloud | Public track and playlist URLs through SoundCloud oEmbed and the official Widget API | None. No Artist Pro API application |
+| YouTube / YouTube Music | Single video through public oEmbed; public/unlisted playlists through YouTube Data API | Free standard API quota; a Google API key is needed for playlist listing |
 
-## Start locally
+The Spotify adapter imports metadata and original links only. It does not copy audio from Spotify. The SoundCloud adapter uses the public oEmbed/Widget interfaces, not the paid SoundCloud Developer API. The YouTube key is only for playlist enumeration; it does not unlock paid playback.
+
+### Spotify account export
+
+1. Open [Spotify Account Privacy](https://www.spotify.com/account/privacy/).
+2. Request the account data export, including playlist data.
+3. Extract the downloaded archive.
+4. In OpenMusic, open **Перенос музыки**, choose **Spotify JSON / CSV**, then upload the playlist JSON or CSV file.
+
+The imported collection retains track names, artists, album names where available and Spotify links. OpenMusic does not use Spotify's Web API, request a Spotify password, or transfer the audio.
+
+### Yandex Music
+
+Paste a public playlist link in **Перенос музыки** and choose **Яндекс Музыка**. The importer reads playlist metadata through the public playlist endpoint. A user-supplied OAuth token is optional and only useful for playlists that require account access. It is never sent to OpenMusic's own server or saved to disk.
+
+Yandex Music's web API is not a stable, officially supported third-party developer API. Public access can be changed, blocked by CORS or restricted by region. When that happens, import a supported JSON/CSV/HTML export instead.
+
+### SoundCloud
+
+Paste a public track or playlist URL and choose **SoundCloud**. OpenMusic requests the public oEmbed response and uses the official Widget API to enumerate playlist tracks. Playback is through the official SoundCloud embed. No API client secret, Artist Pro subscription or hidden MP3 URL is used.
+
+Private, deleted, region-restricted or non-embeddable tracks may remain unavailable.
+
+### YouTube and YouTube Music
+
+A single public video can be imported by URL through YouTube oEmbed without an API key. A playlist can be imported with a free YouTube Data API v3 key, subject to the standard API quota. Playback always remains in YouTube's official embedded player; OpenMusic does not extract the media stream.
+
+## Catalog aggregation
+
+The TypeScript catalog service is implemented in apps/web/src/catalog/:
+
+- IMetadataSource defines the provider adapter contract.
+- CatalogAggregatorService selects adapters, imports in parallel, validates source states and merges duplicates by normalized Artist + Title.
+- PopularityEngine calculates totalPopularity = local plays + weighted external metrics from active sources.
+- Source states are active, degraded and inactive.
+- Imported artist chips are sorted by popularity. Selecting an artist opens their profile with the imported track list from all active collections.
+
+### HTML metadata sources
+
+- UniversalHtmlSource reads local HTML snapshots and parses Schema.org MusicRecording/AudioObject, JSON-LD and OpenGraph metadata.
+- Mp3ArchiveSource reads metadata from archive-style cards and structured data.
+- AudioComMdundoSource reads artist-page and track-card metadata.
+
+The browser cannot freely crawl arbitrary third-party pages: many sites block cross-origin requests through CORS. For those pages, save the page as HTML and import the file, or paste its HTML. The original page URL can be supplied separately.
+
+Audio URLs are only accepted when the page explicitly declares a Creative Commons or public-domain licence. This is not a blanket MP3 scraper: OpenMusic does not extract random download links from MP3Party, VipMuz, MuzSky or other catalogues.
+
+## Other source adapters
+
+- Audius: official read API and streamable-track endpoint.
+- Jamendo: official API and per-track Creative Commons attribution. Its free API access is for non-commercial use; remove it from your deployment if your use case is commercial and no agreement is in place.
+- Internet Archive: audio items with explicit CC/public-domain licence URLs.
+- OpenSubsonic / Navidrome: multiple user-owned servers and full-track access from personal libraries.
+- User-supplied direct audio URLs: only for content the user owns or is authorized to play.
+
+## Local profile and privacy
+
+Profile name, imported collections, playlists, likes and local play counts are stored on the current device. No OpenMusic cloud account is required. Personal server credentials and optional Yandex tokens are not uploaded to an OpenMusic backend.
+
+## Development
 
 Use Node.js 22 or newer:
 
@@ -28,91 +83,21 @@ npm install
 npm run dev
 ~~~
 
-Build and type-check:
+Type-check and build:
 
 ~~~bash
 npm run typecheck
 npm run build
 ~~~
 
-## Sources
-
-| Source | Playback | Setup |
-| --- | --- | --- |
-| Audius | Full stream when the official API marks a track streamable | Available without a key for read-only search |
-| Jamendo | Full stream with per-track Creative Commons attribution | Jamendo Client ID; free API use is non-commercial |
-| Internet Archive | Full audio file when the item explicitly identifies a CC/public-domain licence | No key |
-| YouTube | Official embedded full-length video/audio player; no stream extraction | YouTube Data API v3 key for general search; a couple of curated example releases are built in |
-| SoundCloud | Full playback through official SoundCloud widget for tracks marked playable | SoundCloud application OAuth access token; session-only |
-| OpenSubsonic / Navidrome | Direct full-track streaming from your own library | Server URL + API key; supports multiple server instances |
-| Your own audio URLs | Direct stream/file URL | Add title, artist and URL in Profile → Sources |
-
-### YouTube
-
-Enable YouTube Data API v3 in your Google Cloud project, create an API key and restrict it to that API and the domains where OpenMusic runs. Paste the key in **Profile → Sources**. The key stays in the current app session.
-
-OpenMusic uses the official YouTube iframe player. Videos that the owner does not allow to be embedded may fail to play; in that case use the visible source link to open the original video on YouTube.
-
-Two quick examples are available in the source settings:
-- Платина — Король
-- MORGENSHTERN, Элджей — Cadillac
-
-### SoundCloud
-
-Register an app in the [SoundCloud Developer portal](https://developers.soundcloud.com/), then supply an OAuth access token in **Profile → Sources**. SoundCloud currently documents an Artist Pro requirement for app registration. The token is kept only for the current session; access tokens expire after roughly an hour and must be renewed/re-entered as needed.
-
-OpenMusic searches the official API with the `access=playable` filter. Preview-only and blocked tracks are omitted. Playback happens in the official SoundCloud widget with its controls, creator attribution and original-track link; OpenMusic does not extract the MP3/transcoding URL. SoundCloud may require an approved developer app and has rate limits.
-
-### OpenSubsonic / Navidrome
-
-Add one or more music servers under **Profile → Sources**. Enter its base URL and an API key created on that server. OpenMusic checks the connection using the Subsonic API, then uses search3 for catalogue search and stream for playback. The server must allow browser CORS from the OpenMusic origin.
-
-Server addresses and display names are saved locally. API keys remain in memory/session storage and must be entered again after a complete app restart. Use a dedicated, least-privilege API key that can be revoked.
-
-This adapter targets servers that support the OpenSubsonic API-key authentication extension, including Navidrome. Legacy Subsonic servers without API-key support are not guaranteed to connect.
-
-### Direct audio URLs
-
-You can add a direct HTTP(S) stream or audio-file URL to your personal catalogue. Add only content you own or are authorized to access. These sources are stored on the device and are not uploaded to OpenMusic.
-
-### Sources we do not scrape
-
-Search-engine results are not a licence to reuse the audio files they point to. OpenMusic does not scrape Zaycev.Net or random MP3 download pages, reverse-engineer hidden app endpoints, extract private tokens or bypass DRM/subscriptions. A provider can be integrated when it offers a documented API, an explicit agreement or a user-owned server interface that permits playback.
-
-## Playback and fallback
-
-Search runs across enabled providers in parallel. When an audio stream fails to start or does not reach playback within 12 seconds, OpenMusic tries an equivalent recording from another enabled source, matched by title, artist and duration. It does not silently substitute a different song.
-
-Startup timing is learned from real play attempts only where provider terms allow it. Audius does not receive synthetic latency probes because its API terms prohibit availability/performance monitoring.
-
-YouTube videos use YouTube's own player and controls. The browser audio fallback router does not attempt to extract YouTube's media stream.
-
-## Profile and privacy
-
-The profile name, library, likes, history and playlists are local to the current device. There is no OpenMusic account backend or cloud sync yet. API keys for user-owned servers are not persisted to disk; Jamendo Client ID and metadata-only settings are stored locally as needed for the API.
-
-## Recommendations
-
-The local recommendation engine uses likes, recent selections, playlist additions, genres/moods and negative feedback. It runs over the catalogue currently available to the client; it is not a cloud-trained ML model.
-
-## Windows desktop app
-
-OpenMusic uses Tauri 2 and the system WebView2 runtime. Windows builds are distributed as an NSIS setup EXE (current-user installation).
-
-**[Download OpenMusic for Windows — v0.1.5](https://github.com/zmlsaggg/Openmusic/releases/download/v0.1.5/OpenMusic-0.1.5-windows-x64-setup.exe)**
-
-Build locally on Windows:
+Windows desktop build:
 
 ~~~bash
-npm install
 npm run desktop:build
 ~~~
 
-## Releases
+## Project docs
 
-GitHub Actions builds the Windows installer when a version tag such as v0.1.5 is pushed, when a publish/** release branch is pushed, or when the Release workflow is started manually. Ordinary pushes to main do not trigger the release workflow.
-
-## Architecture and provider rules
-
+- [Catalog aggregator implementation plan](docs/catalog-aggregator-plan.md)
 - [Architecture](docs/architecture.md)
 - [Provider and content policy](docs/provider-policy.md)
