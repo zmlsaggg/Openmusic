@@ -495,6 +495,7 @@ export default function App() {
             onLike={toggleLike}
             onDislike={dislikeTrack}
             onAdd={addToQueue}
+            onRemove={onRemove}
           />
         ))}
       </div>
