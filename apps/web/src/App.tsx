@@ -935,7 +935,78 @@ export default function App() {
                 {query && <button onClick={() => setQuery("")} aria-label="Очистить"><X size={17} /></button>}
               </label>
               {!query && <div className="search-hints"><span>Популярное:</span>{["trip-hop", "darkwave", "synthwave", "indie"].map((tag) => <button key={tag} onClick={() => setQuery(tag)}>{tag}</button>)}</div>}
-              {renderTrackRows(filteredTracks)}
+
+              <section className="home-section search-local-section">
+                <SectionHeading title="Каталог OpenMusic" />
+                {renderTrackRows(filteredTracks)}
+              </section>
+
+              <section className="home-section provider-search-section">
+                <div className="section-heading">
+                  <h2>Полные треки из источников</h2>
+                  <span className="provider-count">{providerResults.tracks.length} найдено</span>
+                </div>
+
+                <div className="source-status-list">
+                  {getMusicProviders().map((provider) => (
+                    <div className={"source-status source-" + provider.id} key={provider.id}>
+                      <span className={"source-status-dot" + (provider.state === "ready" ? " ready" : "")} />
+                      <strong>{provider.name}</strong>
+                      <small>{providerStartupMs[provider.id] ? (providerStartupMs[provider.id] / 1000).toFixed(1) + "s start" : provider.detail}</small>
+                    </div>
+                  ))}
+                </div>
+
+                {!getMusicProviders().find((provider) => provider.id === "jamendo")?.configured && (
+                  <form className="provider-setup" onSubmit={configureJamendo}>
+                    <div>
+                      <strong>Подключить Jamendo</strong>
+                      <span>Бесплатный Client ID для API: <a href="https://devportal.jamendo.com/" target="_blank" rel="noreferrer">получить на devportal.jamendo.com</a></span>
+                    </div>
+                    <input
+                      value={jamendoClientIdInput}
+                      onChange={(event) => setJamendoClientIdInput(event.target.value)}
+                      placeholder="Jamendo Client ID"
+                      aria-label="Jamendo Client ID"
+                    />
+                    <button className="primary-button" type="submit" disabled={!jamendoClientIdInput.trim()}>Подключить</button>
+                  </form>
+                )}
+
+                {providerSearchLoading && (
+                  <div className="provider-loading"><span className="loading-spinner" /> Ищем полные версии в подключённых источниках…</div>
+                )}
+
+                {providerResults.failures.length > 0 && (
+                  <div className="provider-errors">
+                    {providerResults.failures.map((failure) => (
+                      <span key={failure.providerId}>{failure.providerId}: {failure.message}</span>
+                    ))}
+                  </div>
+                )}
+
+                {providerResults.tracks.length > 0 ? (
+                  <div className="provider-track-list">
+                    {providerResults.tracks.map((track) => (
+                      <ProviderTrackRow
+                        key={track.providerId + ":" + track.id}
+                        track={track}
+                        active={currentFullTrack?.providerId === track.providerId && currentFullTrack.id === track.id}
+                        onPlay={(item) => { void playFullTrack(item); }}
+                        onAdd={addFullTrackToQueue}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  !providerSearchLoading && query.trim().length >= 2 && providerResults.failures.length === 0 && (
+                    <div className="provider-empty">В этих источниках ничего не найдено. Попробуй другое название или исполнителя.</div>
+                  )
+                )}
+
+                <p className="provider-footnote">
+                  Показываем только полные потоки, доступные через API источников. Превью не выдаются за полноценные треки.
+                </p>
+              </section>
             </>
           )}
 
