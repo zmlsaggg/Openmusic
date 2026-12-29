@@ -24,7 +24,7 @@ The workflow uploads it as the `OpenMusic-Android-APK` artifact. This is a test/
 
 iOS builds require macOS with Xcode and Apple code-signing assets. GitHub Actions runs on `macos-latest`, but intentionally skips IPA export until all signing secrets are configured:
 
-- `IOS_CERTIFICATE_P12_BASE64`: base64-encoded Apple Distribution or Development `.p12` certificate.
+- `IOS_CERTIFICATE_P12_BASE64`: base64-encoded Apple Distribution `.p12` certificate for App Store Connect export.
 - `IOS_CERTIFICATE_PASSWORD`: password for that `.p12`.
 - `IOS_PROVISIONING_PROFILE_BASE64`: base64-encoded provisioning profile matching `dev.zmlsaggg.openmusic`.
 - `APPLE_DEVELOPMENT_TEAM`: 10-character Apple Developer Team ID.
