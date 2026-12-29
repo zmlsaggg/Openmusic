@@ -546,8 +546,53 @@ function parseYouTubeDuration(value: string | undefined): number {
   return ((hours * 3600) + (minutes * 60) + seconds) * 1000;
 }
 
+function searchKnownYouTubeReleases(query: string): FullTrackResult[] {
+  const normalized = fold(query);
+  const terms = normalized.split(" ").filter((term) => ![
+    "listen", "stream", "скачать", "скачать", "слушать", "песня", "трек", "song", "music",
+  ].includes(term));
+  if (!terms.length) return [];
+
+  const known: FullTrackResult[] = [
+    {
+      id: "5KP6Wkfu7bQ",
+      providerId: "youtube",
+      providerName: "YouTube · официальный канал Платины",
+      title: "Король",
+      artist: "Платина",
+      durationMs: 0,
+      sourceUrl: "https://www.youtube.com/watch?v=5KP6Wkfu7bQ",
+      streamUrl: "https://www.youtube.com/watch?v=5KP6Wkfu7bQ",
+      playbackKind: "youtube",
+      youtubeVideoId: "5KP6Wkfu7bQ",
+      tags: [],
+      fullTrack: true,
+    },
+    {
+      id: "cUaebb6zKbU",
+      providerId: "youtube",
+      providerName: "YouTube · официальный релиз",
+      title: "Cadillac",
+      artist: "MORGENSHTERN, Элджей",
+      durationMs: 0,
+      sourceUrl: "https://www.youtube.com/watch?v=cUaebb6zKbU",
+      streamUrl: "https://www.youtube.com/watch?v=cUaebb6zKbU",
+      playbackKind: "youtube",
+      youtubeVideoId: "cUaebb6zKbU",
+      tags: [],
+      fullTrack: true,
+    },
+  ];
+
+  return known.filter((track) => {
+    const haystack = fold(track.title + " " + track.artist);
+    return terms.every((term) => haystack.includes(term));
+  });
+}
+
 async function searchYouTube(query: string, signal?: AbortSignal): Promise<FullTrackResult[]> {
-  if (!youtubeApiKey) return [];
+  const knownReleases = searchKnownYouTubeReleases(query);
+  if (!youtubeApiKey) return knownReleases;
 
   const searchUrl = new URL(YOUTUBE_API + "/search");
   searchUrl.searchParams.set("part", "snippet");
@@ -571,7 +616,7 @@ async function searchYouTube(query: string, signal?: AbortSignal): Promise<FullT
   const details = await readJson<{ items?: YouTubeVideoItem[] }>(videosUrl.toString(), signal);
   const detailsById = new Map((details.items ?? []).map((item) => [item.id, item]));
 
-  return (search.items ?? []).flatMap((item) => {
+  const liveResults = (search.items ?? []).flatMap((item) => {
     const id = item.id?.videoId;
     const snippet = item.snippet;
     if (!id || !snippet?.title) return [];
@@ -604,6 +649,8 @@ async function searchYouTube(query: string, signal?: AbortSignal): Promise<FullT
       fullTrack: true as const,
     }];
   });
+  const seen = new Set(knownReleases.map((track) => track.id));
+  return [...knownReleases, ...liveResults.filter((track) => !seen.has(track.id))];
 }
 
 async function searchOpenSubsonicSource(
@@ -701,7 +748,7 @@ export function getMusicProviders(): ProviderHealth[] {
       name: "YouTube",
       configured: Boolean(youtubeApiKey),
       state: youtubeApiKey ? "ready" : "needs_setup",
-      detail: youtubeApiKey ? "Поиск через YouTube Data API · официальный видеоплеер" : "Нужен YouTube Data API key",
+      detail: youtubeApiKey ? "Поиск через YouTube Data API · официальный видеоплеер" : "Пара быстрых примеров доступна · ключ включает общий поиск",
     },
     {
       id: "opensubsonic",
@@ -758,9 +805,7 @@ export async function searchFullTrackSources(
   if (jamendoClientId) {
     tasks.push({ providerId: "jamendo", run: () => searchJamendo(normalized, signal) });
   }
-  if (youtubeApiKey) {
-    tasks.push({ providerId: "youtube", run: () => searchYouTube(normalized, signal) });
-  }
+  tasks.push({ providerId: "youtube", run: () => searchYouTube(normalized, signal) });
   for (const source of openSubsonicSources) {
     if (getOpenSubsonicSecret(source.id)) {
       tasks.push({
