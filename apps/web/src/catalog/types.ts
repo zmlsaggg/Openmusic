@@ -59,6 +59,7 @@ export type SourceImportInput = {
   kind: "url" | "file" | "html" | "text";
   value: string;
   fileName?: string;
+  sourceUrl?: string;
 };
 
 export type SourceImportContext = {
