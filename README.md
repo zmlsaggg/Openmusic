@@ -64,6 +64,7 @@ Pushing a version tag such as `v0.1.1` automatically runs the release workflow:
 it type-checks the client, builds the production web bundle, publishes a GitHub Release,
 and attaches the deployable web ZIP plus a SHA-256 checksum.
 
-To publish the first release or create a release manually, open
-**Actions → Release → Run workflow**, keep `v0.1.0` and `main`, and run it.
-The workflow creates the tag (if it does not exist) and publishes the release.
+The first release, `v0.1.0`, is published. To publish a release manually,
+open **Actions → Release → Run workflow**, enter the next version (currently
+`v0.1.1`) and select `main`. The workflow creates the tag if needed and
+publishes the release. Alternatively, push a `v*` tag to publish automatically.
