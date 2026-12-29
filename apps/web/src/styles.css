@@ -998,3 +998,14 @@ a { color: inherit; }
 }
 
 .soundcloud-player-dock iframe { height: 166px; }
+
+.provider-disconnect {
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  color: #c38c83;
+  background: transparent;
+  font-size: 8px;
+  cursor: pointer;
+}
+.provider-disconnect:hover { color: #e2a69b; text-decoration: underline; }
