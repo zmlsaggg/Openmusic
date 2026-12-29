@@ -104,7 +104,7 @@ jobs:
         if: ${{ env.IOS_CERTIFICATE_P12_BASE64 != '' && env.IOS_PROVISIONING_PROFILE_BASE64 != '' && env.APPLE_DEVELOPMENT_TEAM != '' }}
         shell: bash
         run: |
-          IDENTITY="$(security find-identity -v -p codesigning | sed -n 's/.*"\\(Apple Distribution:.*\\)"/\\1/p' | head -n 1)"
+          IDENTITY="$(security find-identity -v -p codesigning | awk -F '"' '/Apple Distribution:/ { print $2; exit }')"
           if [ -z "$IDENTITY" ]; then
             echo "No Apple Distribution identity was imported."
             exit 1
