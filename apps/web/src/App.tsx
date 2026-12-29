@@ -443,6 +443,7 @@ export default function App() {
   const [youtubeKeyInput, setYoutubeKeyInput] = useState("");
   const [youtubeKeyConfigured, setYoutubeKeyConfigured] = useState(hasYouTubeApiKey());
   const [soundCloudTrack, setSoundCloudTrack] = useState<FullTrackResult | null>(null);
+  const [catalogSiteTrack, setCatalogSiteTrack] = useState<FullTrackResult | null>(null);
   const catalogAggregatorRef = useRef(new CatalogAggregatorService());
   const popularityEngineRef = useRef(new PopularityEngine());
   const [importedCollections, setImportedCollections] = useState<ImportedCollection[]>(() => readStorage("openmusic:imported-collections", []));
@@ -647,6 +648,8 @@ export default function App() {
       setSoundCloudTrack(null);
       setCurrentFullTrack(track);
       setYoutubeTrack(track);
+      setSoundCloudTrack(null);
+      setCatalogSiteTrack(null);
       setPlaybackTime(0);
       setPlaybackDuration(track.durationMs / 1000);
       setStreamStatus("playing");
@@ -654,9 +657,23 @@ export default function App() {
       return;
     }
 
+    if (track.playbackKind === "site") {
+      audioRef.current?.pause();
+      setYoutubeTrack(null);
+      setSoundCloudTrack(null);
+      setCatalogSiteTrack(track);
+      setCurrentFullTrack(track);
+      setPlaybackTime(0);
+      setPlaybackDuration(track.durationMs / 1000);
+      setStreamStatus("paused");
+      setStreamMessage("Оригинальный плеер каталога · нажми Play внутри встроенной страницы");
+      return;
+    }
+
     if (track.playbackKind === "soundcloud") {
       audioRef.current?.pause();
       setYoutubeTrack(null);
+      setCatalogSiteTrack(null);
       setSoundCloudTrack(track);
       setCurrentFullTrack(track);
       setPlaybackTime(0);
@@ -668,6 +685,7 @@ export default function App() {
 
     setYoutubeTrack(null);
     setSoundCloudTrack(null);
+    setCatalogSiteTrack(null);
     const candidates = getEquivalentFullTrackCandidates(track, availableResults)
       .filter((candidate) => !excludedProviders.includes(candidate.providerId));
     const fallbacks = candidates.slice(1).sort((first, second) => {
@@ -751,6 +769,8 @@ export default function App() {
     setSelectedVariantId(track.variants[0].id);
     setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 40));
     setYoutubeTrack(null);
+    setSoundCloudTrack(null);
+    setCatalogSiteTrack(null);
     setStreamStatus("connecting");
     setStreamMessage("Ищем полную версию: " + track.title);
     window.location.hash = "#/search";
@@ -1022,8 +1042,31 @@ export default function App() {
         await playFullTrack(match, result.tracks);
         countImportedPlay(track.id);
       } else {
-        setStreamStatus("error");
-        setStreamMessage("Не нашёл бесплатную версию. Открой оригинальную страницу источника из списка.");
+        const catalogPage = track.sources.find((source) =>
+          source.platform === "mp3-archive" && /^https?:\\/\\//i.test(source.url),
+        );
+        if (catalogPage) {
+          const sitePlayer: FullTrackResult = {
+            id: catalogPage.id,
+            providerId: "catalog-site",
+            providerName: catalogPage.label + " · оригинальный плеер",
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            durationMs: track.durationMs ?? 0,
+            artworkUrl: track.artworkUrl,
+            sourceUrl: catalogPage.url,
+            streamUrl: catalogPage.url,
+            playbackKind: "site",
+            tags: [],
+            fullTrack: true,
+          };
+          await playFullTrack(sitePlayer, []);
+          countImportedPlay(track.id);
+        } else {
+          setStreamStatus("error");
+          setStreamMessage("Не нашёл воспроизводимую версию. Открой оригинальную страницу источника из списка.");
+        }
       }
     } catch (error) {
       setStreamStatus("error");
@@ -1792,6 +1835,27 @@ export default function App() {
             allowFullScreen
           />
           <a href={youtubeTrack.sourceUrl} target="_blank" rel="noreferrer">Открыть на YouTube <ExternalLink size={12} /></a>
+        </aside>
+      )}
+
+      {catalogSiteTrack && (
+        <aside className="youtube-player-dock catalog-site-player-dock" aria-label="Оригинальный плеер музыкального каталога">
+          <div className="youtube-player-head">
+            <div><strong>{catalogSiteTrack.title}</strong><span>{catalogSiteTrack.artist} · {catalogSiteTrack.providerName}</span></div>
+            <button className="icon-button" onClick={() => {
+              setCatalogSiteTrack(null);
+              setCurrentFullTrack((current) => current?.providerId === "catalog-site" ? null : current);
+              setStreamStatus("idle");
+              setStreamMessage("");
+            }} aria-label="Закрыть плеер каталога"><X size={16} /></button>
+          </div>
+          <iframe
+            src={catalogSiteTrack.sourceUrl}
+            title={catalogSiteTrack.title + " — " + catalogSiteTrack.artist + " · " + catalogSiteTrack.providerName}
+            allow="autoplay; encrypted-media; picture-in-picture"
+            referrerPolicy="strict-origin-when-cross-origin"
+          />
+          <a href={catalogSiteTrack.sourceUrl} target="_blank" rel="noreferrer">Открыть оригинальную страницу <ExternalLink size={12} /></a>
         </aside>
       )}
 
