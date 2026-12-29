@@ -51,6 +51,7 @@ import {
   type ProviderSearchResult,
 } from "./providers";
 import { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
+import { searchCatalogNetwork } from "./catalog/CatalogNetworkSearch";
 import { PopularityEngine } from "./catalog/PopularityEngine";
 import { censorExplicitText, getChartMonthKey, loadLocalFanChart, loadMonthlyFanChart, recordFanChartEvent, type FanChartEntry, type FanChartSnapshot } from "./fanChart";
 import type { ImportedCollection, ImportedTrack, SourceImportInput } from "./catalog/types";
@@ -563,18 +564,25 @@ export default function App() {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setProviderSearchLoading(true);
-      searchFullTrackSources(query, controller.signal)
-        .then((result) => {
-          setProviderResults(result);
+      Promise.all([
+        searchFullTrackSources(query, controller.signal),
+        searchCatalogNetwork(query, catalogAggregatorRef.current, controller.signal),
+      ])
+        .then(([providerResult, catalogResult]) => {
+          const mergedResult: ProviderSearchResult = {
+            tracks: [...providerResult.tracks, ...catalogResult.tracks],
+            failures: [...providerResult.failures, ...catalogResult.failures],
+          };
+          setProviderResults(mergedResult);
           if (autoPlayQueryRef.current === query.trim()) {
             autoPlayQueryRef.current = null;
-            const candidate = findBestTrackMatchForQuery(query, result.tracks);
+            const candidate = findBestTrackMatchForQuery(query, mergedResult.tracks);
             if (candidate) {
-              void playFullTrack(candidate, result.tracks);
+              void playFullTrack(candidate, mergedResult.tracks);
             } else {
               setCurrentFullTrack(null);
               setStreamStatus("error");
-              setStreamMessage("Полная версия не найдена. Подключи YouTube или свой музыкальный сервер в профиле.");
+              setStreamMessage("Полная версия не найдена. Попробуй другое написание или источник.");
             }
           }
         })
