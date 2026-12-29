@@ -746,6 +746,16 @@ export default function App() {
     }
   }
 
+  function disconnectSoundCloud() {
+    setSoundCloudAccessToken("");
+    setSoundCloudConfigured(false);
+    setSoundCloudTrack(null);
+    setCurrentFullTrack((current) => current?.providerId === "soundcloud" ? null : current);
+    setStreamStatus("idle");
+    setStreamMessage("");
+    setJamendoConfigVersion((version) => version + 1);
+  }
+
   async function addOpenSubsonic(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setOpenSubsonicBusy(true);
@@ -1289,7 +1299,8 @@ export default function App() {
                     </label>
                     <button className="primary-button" type="submit" disabled={!soundCloudTokenInput.trim()}>Подключить</button>
                   </form>
-                  <p className="settings-note">Нужен токен приложения SoundCloud Developer. Создай приложение на <a href="https://developers.soundcloud.com/" target="_blank" rel="noreferrer">SoundCloud Developers</a>, получи OAuth token через официальный поток. Токен хранится только в текущей сессии; срок жизни access token около часа. SoundCloud возвращает статус playable/preview/blocked — OpenMusic показывает только playable, а проигрывание идёт через официальный виджет с автором и ссылкой на оригинал.</p>
+                  {soundCloudConfigured && <button className="provider-disconnect" type="button" onClick={disconnectSoundCloud}>Отключить SoundCloud</button>}
+                  <p className="settings-note">Нужен токен приложения SoundCloud Developer. Регистрация приложения сейчас требует Artist Pro. Создай приложение на <a href="https://developers.soundcloud.com/" target="_blank" rel="noreferrer">SoundCloud Developers</a> и получи OAuth token через официальный поток. Токен хранится только в текущей сессии; срок жизни access token около часа. SoundCloud возвращает статус playable/preview/blocked — OpenMusic показывает только playable, а проигрывание идёт через официальный виджет с автором и ссылкой на оригинал.</p>
                 </div>
 
                 <div className="settings-subsection">
@@ -1394,7 +1405,7 @@ export default function App() {
             }} aria-label="Закрыть SoundCloud-плеер"><X size={16} /></button>
           </div>
           <iframe
-            src={"https://w.soundcloud.com/player/?url=" + encodeURIComponent(soundCloudTrack.sourceUrl) + "&auto_play=true&hide_related=true&show_comments=false&show_user=true&show_reposts=false&visual=true"}
+            src={"https://w.soundcloud.com/player/?url=" + encodeURIComponent(soundCloudTrack.sourceUrl) + "&auto_play=true&hide_related=true&show_comments=false&show_user=true&show_reposts=false&visual=false"}
             title={soundCloudTrack.title + " — " + soundCloudTrack.artist}
             allow="autoplay"
             referrerPolicy="strict-origin-when-cross-origin"
