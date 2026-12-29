@@ -467,6 +467,7 @@ export default function App() {
   useEffect(() => writeStorage("openmusic:disliked", dislikedIds), [dislikedIds]);
   useEffect(() => writeStorage("openmusic:recent", recentIds), [recentIds]);
   useEffect(() => writeStorage("openmusic:playlists", playlists), [playlists]);
+  useEffect(() => writeStorage("openmusic:profile-name", profileName.trim() || "Гость"), [profileName]);
 
   const selectedTrack = tracks.find((track) => track.id === selectedTrackId) ?? tracks[0];
   const selectedVariant = selectedTrack.variants.find((variant) => variant.id === selectedVariantId) ?? selectedTrack.variants[0];
@@ -485,7 +486,20 @@ export default function App() {
     const timer = window.setTimeout(() => {
       setProviderSearchLoading(true);
       searchFullTrackSources(query, controller.signal)
-        .then((result) => setProviderResults(result))
+        .then((result) => {
+          setProviderResults(result);
+          if (autoPlayQueryRef.current === query.trim()) {
+            autoPlayQueryRef.current = null;
+            const candidate = result.tracks.find((track) => track.playbackKind !== "youtube") ?? result.tracks[0];
+            if (candidate) {
+              void playFullTrack(candidate, result.tracks);
+            } else {
+              setCurrentFullTrack(null);
+              setStreamStatus("error");
+              setStreamMessage("Полная версия не найдена. Подключи YouTube или свой музыкальный сервер в профиле.");
+            }
+          }
+        })
         .catch((error: unknown) => {
           if (!controller.signal.aborted) {
             setProviderResults({
