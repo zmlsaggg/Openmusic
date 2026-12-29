@@ -512,7 +512,127 @@ export default function App() {
     playlist: "Плейлист",
   }[page]);
 
+  function recordProviderStartup(providerId: string, elapsedMs: number) {
+    if (providerId === "audius") return;
+    setProviderStartupMs((current) => {
+      const previous = current[providerId];
+      const nextValue = previous ? previous * 0.7 + elapsedMs * 0.3 : elapsedMs;
+      return { ...current, [providerId]: Math.round(nextValue) };
+    });
+  }
+
+  async function playFullTrack(track: FullTrackResult) {
+    const candidates = getEquivalentFullTrackCandidates(track, providerResults.tracks);
+    const fallbacks = candidates.slice(1).sort((first, second) => {
+      const firstLatency = providerStartupMs[first.providerId] ?? 10000;
+      const secondLatency = providerStartupMs[second.providerId] ?? 10000;
+      return firstLatency - secondLatency;
+    });
+    const ordered = [track, ...fallbacks];
+    let lastError = "Источник не ответил";
+
+    setCurrentFullTrack(track);
+    setPlaybackTime(0);
+    setPlaybackDuration(track.durationMs / 1000);
+
+    for (let index = 0; index < ordered.length; index += 1) {
+      const candidate = ordered[index];
+      const audio = audioRef.current;
+      if (!audio) {
+        lastError = "Аудиоплеер не инициализирован";
+        break;
+      }
+
+      setCurrentFullTrack(candidate);
+      setStreamStatus("connecting");
+      setStreamMessage(index === 0 ? "Подключаем " + candidate.providerName : candidate.providerName + " не ответил · пробуем " + candidate.providerName);
+      const startedAt = performance.now();
+
+      try {
+        await new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const timeout = window.setTimeout(() => finish(new Error("Тайм-аут подключения")), 12000);
+
+          const cleanup = () => {
+            window.clearTimeout(timeout);
+            audio.removeEventListener("playing", onPlaying);
+            audio.removeEventListener("error", onError);
+          };
+
+          const finish = (error?: Error) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            if (error) reject(error);
+            else resolve();
+          };
+
+          const onPlaying = () => finish();
+          const onError = () => finish(new Error("Полный поток не открылся"));
+
+          audio.pause();
+          audio.addEventListener("playing", onPlaying);
+          audio.addEventListener("error", onError);
+          audio.src = candidate.streamUrl;
+          audio.load();
+          audio.play().catch((error: unknown) => {
+            finish(error instanceof Error ? error : new Error("Браузер не разрешил воспроизведение"));
+          });
+        });
+
+        if (candidate.providerId !== "audius") {
+          recordProviderStartup(candidate.providerId, performance.now() - startedAt);
+        }
+        setCurrentFullTrack(candidate);
+        setPlaybackDuration(audio.duration || candidate.durationMs / 1000);
+        setStreamStatus("playing");
+        setStreamMessage(candidate.providerName + " · полный трек");
+        return;
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : "Не удалось открыть источник";
+      }
+    }
+
+    setStreamStatus("error");
+    setStreamMessage("Не удалось подключиться к источникам: " + lastError);
+  }
+
+  function addFullTrackToQueue(track: FullTrackResult) {
+    setQueue((items) => [...items, {
+      trackId: track.providerId + ":" + track.id,
+      variantId: "full",
+      sourceTrack: track,
+    }]);
+  }
+
+  function configureJamendo(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (setJamendoClientId(jamendoClientIdInput)) {
+      setJamendoConfigVersion((version) => version + 1);
+      setJamendoClientIdInput("");
+    }
+  }
+
+  function togglePlayback() {
+    const audio = audioRef.current;
+    if (!audio || !currentFullTrack) return;
+
+    if (audio.paused) {
+      audio.play().then(() => setStreamStatus("playing")).catch(() => {
+        setStreamStatus("error");
+        setStreamMessage("Браузер не разрешил продолжить воспроизведение");
+      });
+    } else {
+      audio.pause();
+      setStreamStatus("paused");
+    }
+  }
+
   function selectTrack(track: Track, variant: Variant) {
+    audioRef.current?.pause();
+    setCurrentFullTrack(null);
+    setStreamStatus("idle");
+    setStreamMessage("");
     setSelectedTrackId(track.id);
     setSelectedVariantId(variant.id);
     setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 40));
