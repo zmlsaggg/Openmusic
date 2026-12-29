@@ -1119,7 +1119,7 @@ a { color: inherit; }
 .provider-disconnect { display: none; }
 
 @media (max-width: 680px) {
-  .mobile-nav { grid-template-columns: repeat(7,minmax(0,1fr)); }
+  .mobile-nav { grid-template-columns: repeat(8,minmax(0,1fr)); }
   .mobile-nav .nav-link { font-size: 6px; }
   .import-form-row { grid-template-columns: 1fr; }
   .imported-artists-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
@@ -1129,4 +1129,64 @@ a { color: inherit; }
   .imported-play-button { padding: 0 7px; }
   .imported-track-artists, .imported-track-sources { margin-left: 0; }
   .import-collection-card { padding: 9px; gap: 7px; }
+}
+
+
+/* Monthly community chart */
+.fan-chart-feature {
+  margin: 8px 0 29px;
+  padding: 15px 17px;
+  border: 1px solid rgba(197,242,123,.17);
+  border-radius: 13px;
+  display: grid;
+  grid-template-columns: 76px minmax(0,1fr) auto;
+  align-items: center;
+  gap: 15px;
+  background: linear-gradient(110deg,rgba(197,242,123,.09),rgba(255,255,255,.025) 58%,rgba(255,255,255,.012));
+}
+.fan-chart-feature-cover { width: 76px; height: 76px; border-radius: 9px; overflow: hidden; display: grid; place-items: center; color: #c5f27b; background: #242a1e; }
+.fan-chart-feature-cover img { width: 100%; height: 100%; object-fit: cover; }
+.fan-chart-feature-copy { min-width: 0; display: grid; gap: 4px; }
+.fan-chart-feature-copy > span { display: flex; align-items: center; gap: 6px; color: #c6e79e; font-size: 8px; font-weight: 700; letter-spacing: .12em; }
+.fan-chart-feature-copy h2 { margin: 0; overflow: hidden; color: #f4f5ef; font: 700 19px Manrope,sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+.fan-chart-feature-copy p { margin: 0; color: #a5ae9b; font-size: 11px; }
+.fan-chart-feature-copy small { color: #77816f; font-size: 8px; }
+.chart-page-intro { align-items: center; }
+.chart-source-label { padding: 7px 10px; border: 1px solid rgba(255,255,255,.09); border-radius: 20px; color: #9da895; background: rgba(255,255,255,.035); font-size: 8px; }
+.chart-source-label.community { color: #c6e79e; border-color: rgba(197,242,123,.2); background: rgba(197,242,123,.07); }
+.chart-rules { margin: 0 0 18px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; display: flex; flex-wrap: wrap; gap: 8px 20px; color: #879080; background: rgba(255,255,255,.018); font-size: 9px; }
+.chart-rules strong { color: #d7e5c8; }
+.fan-chart-list { display: grid; gap: 7px; }
+.fan-chart-row { min-height: 70px; padding: 9px 12px; border: 1px solid rgba(255,255,255,.055); border-radius: 10px; display: grid; grid-template-columns: 34px 48px minmax(0,1fr) minmax(130px,auto) 34px; align-items: center; gap: 12px; background: rgba(255,255,255,.018); transition: border-color .18s,background .18s; }
+.fan-chart-row:hover { border-color: rgba(197,242,123,.19); background: rgba(255,255,255,.035); }
+.fan-chart-row.leader { border-color: rgba(197,242,123,.24); background: linear-gradient(90deg,rgba(197,242,123,.07),rgba(255,255,255,.018)); }
+.fan-chart-rank { color: #75816d; font: 700 14px Manrope,sans-serif; text-align: center; }
+.fan-chart-row.leader .fan-chart-rank { color: #c5f27b; }
+.fan-chart-art { width: 48px; height: 48px; border-radius: 7px; object-fit: cover; }
+.fan-chart-art-empty { display: grid; place-items: center; color: #a9c982; background: #252b20; }
+.fan-chart-track { min-width: 0; padding: 0; border: 0; display: grid; gap: 4px; text-align: left; background: transparent; }
+.fan-chart-track strong { overflow: hidden; color: #e9eee4; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.fan-chart-track span { overflow: hidden; color: #899383; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.fan-chart-stats { display: grid; justify-items: end; gap: 3px; }
+.fan-chart-stats strong { color: #c5e79b; font: 700 12px Manrope,sans-serif; }
+.fan-chart-stats span { color: #75816d; font-size: 8px; white-space: nowrap; }
+.fan-chart-like { width: 32px; height: 32px; padding: 0; border: 1px solid rgba(255,255,255,.08); border-radius: 9px; display: grid; place-items: center; color: #7d8874; background: rgba(255,255,255,.025); }
+.fan-chart-like:hover,.fan-chart-like.active,.imported-track-like.active { color: #ef9ba8; border-color: rgba(239,155,168,.26); background: rgba(239,155,168,.08); }
+.chart-empty-state { min-height: 210px; }
+.chart-empty-state span { max-width: 380px; color: #83907a; font-size: 9px; text-align: center; }
+.chart-footnote { margin: 14px 2px 0; color: #717d68; font-size: 8px; line-height: 1.6; }
+.imported-track-like { flex: 0 0 auto; }
+@media (max-width: 680px) {
+  .fan-chart-feature { grid-template-columns: 54px minmax(0,1fr); gap: 10px; padding: 10px; }
+  .fan-chart-feature-cover { width: 54px; height: 54px; }
+  .fan-chart-feature-copy h2 { font-size: 14px; }
+  .fan-chart-feature > .hero-primary { grid-column: 1 / -1; min-height: 34px; justify-content: center; }
+  .chart-page-intro { align-items: flex-start; flex-direction: column; }
+  .chart-rules { display: grid; gap: 7px; }
+  .fan-chart-row { min-height: 64px; padding: 7px; grid-template-columns: 22px 40px minmax(0,1fr) 32px; gap: 7px; }
+  .fan-chart-art { width: 40px; height: 40px; }
+  .fan-chart-stats { grid-column: 3; justify-items: start; margin-top: -2px; }
+  .fan-chart-stats strong { font-size: 10px; }
+  .fan-chart-stats span { white-space: normal; }
+  .fan-chart-like { grid-column: 4; grid-row: 1 / span 2; }
 }
