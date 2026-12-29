@@ -632,3 +632,13 @@ a { color: inherit; }
   .wave-intro { padding: 16px; }
   .wave-intro p { max-width: 190px; }
 }
+
+
+.row-actions .remove-from-list { color: #a77c79; }
+.row-actions .remove-from-list:hover { color: #e79e98; background: rgba(231,158,152,.09); }
+.add-track-list { display: grid; }
+.add-track-row { min-height: 57px; padding: 7px 9px; border-bottom: 1px solid rgba(255,255,255,.05); display: flex; align-items: center; gap: 11px; }
+.add-track-cover { width: 38px; height: 38px; flex: none; border-radius: 6px; }
+.add-track-row > div:nth-child(2) { min-width: 0; flex: 1; display: grid; gap: 4px; }
+.add-track-row strong { overflow: hidden; color: #e4e9dd; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.add-track-row span { color: #7f8976; font-size: 8px; }
