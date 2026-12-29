@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   AudioLines,
   ArrowRight,
-  ChevronDown,
   Clock3,
   Disc3,
   Heart,
@@ -253,9 +252,10 @@ type TrackRowProps = {
   onLike: (trackId: string) => void;
   onDislike: (trackId: string) => void;
   onAdd: (track: Track, variant: Variant) => void;
+  onRemove?: (trackId: string) => void;
 };
 
-function TrackRow({ track, selected, liked, reason, onSelect, onLike, onDislike, onAdd }: TrackRowProps) {
+function TrackRow({ track, selected, liked, reason, onSelect, onLike, onDislike, onAdd, onRemove }: TrackRowProps) {
   const variant = track.variants[0];
 
   return (
@@ -280,6 +280,11 @@ function TrackRow({ track, selected, liked, reason, onSelect, onLike, onDislike,
         <button className="subtle-icon" onClick={() => onAdd(track, variant)} aria-label="Добавить в очередь" title="В очередь">
           <Plus size={17} />
         </button>
+        {onRemove && (
+          <button className="subtle-icon remove-from-list" onClick={() => onRemove(track.id)} aria-label="Удалить из плейлиста" title="Удалить">
+            <Trash2 size={15} />
+          </button>
+        )}
       </div>
     </article>
   );
@@ -472,7 +477,7 @@ export default function App() {
     window.location.hash = "#/playlists";
   }
 
-  function renderTrackRows(items: Track[], reasons?: Map<string, string>) {
+  function renderTrackRows(items: Track[], reasons?: Map<string, string>, onRemove?: (trackId: string) => void) {
     if (!items.length) {
       return <div className="empty-state"><Disc3 size={27} /><strong>Пока здесь пусто</strong></div>;
     }
@@ -759,10 +764,20 @@ export default function App() {
                 <div><a className="back-link" href="#/playlists">← Все плейлисты</a><h1>{currentPlaylist.name}</h1><span>{playlistTracks.length} треков</span></div>
                 <button className="delete-playlist" onClick={deletePlaylist}><Trash2 size={15} /> Удалить</button>
               </div>
-              {renderTrackRows(playlistTracks)}
+              {renderTrackRows(playlistTracks, undefined, removeTrackFromPlaylist)}
               <section className="home-section add-to-playlist">
                 <SectionHeading title="Добавить треки" />
-                {renderTrackRows(tracks.filter((track) => !currentPlaylist.trackIds.includes(track.id)))}
+                <div className="add-track-list">
+                  {tracks.filter((track) => !currentPlaylist.trackIds.includes(track.id)).map((track) => (
+                    <div className="add-track-row" key={track.id}>
+                      <CoverArt track={track} className="add-track-cover" />
+                      <div><strong>{track.title}</strong><span>{track.artist}</span></div>
+                      <button className="subtle-icon" onClick={() => addTrackToPlaylist(track.id)} aria-label={"Добавить " + track.title}>
+                        <Plus size={17} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </section>
             </>
           )}
