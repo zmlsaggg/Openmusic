@@ -136,7 +136,7 @@ export class SpotifyExportSource implements IMetadataSource {
 
   canHandle(input: SourceImportInput): boolean {
     if (input.kind === "file" && /\.(json|csv|txt)$/i.test(input.fileName ?? "")) return true;
-    if (input.kind === "text" && (/^\s*[\[{]/.test(input.value) || /trackname|artistname|spotify:track/i.test(input.value))) return true;
+    if (input.kind === "text" && (/^\s*[\[{]/.test(input.value) || /track\s*(?:name|uri)|artist\s*(?:name|names)|spotify:track/i.test(input.value))) return true;
     return false;
   }
 
