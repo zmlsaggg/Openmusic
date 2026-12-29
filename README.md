@@ -101,3 +101,8 @@ npm run desktop:build
 - [Catalog aggregator implementation plan](docs/catalog-aggregator-plan.md)
 - [Architecture](docs/architecture.md)
 - [Provider and content policy](docs/provider-policy.md)
+
+
+## Windows release
+
+**[Download OpenMusic for Windows — v0.1.6](https://github.com/zmlsaggg/Openmusic/releases/download/v0.1.6/OpenMusic-0.1.6-windows-x64-setup.exe)**
