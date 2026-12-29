@@ -100,6 +100,17 @@ jobs:
           p12-file-base64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
           p12-password: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
 
+      - name: Select Apple Distribution signing identity
+        if: ${{ env.IOS_CERTIFICATE_P12_BASE64 != '' && env.IOS_PROVISIONING_PROFILE_BASE64 != '' && env.APPLE_DEVELOPMENT_TEAM != '' }}
+        shell: bash
+        run: |
+          IDENTITY="$(security find-identity -v -p codesigning | sed -n 's/.*"\\(Apple Distribution:.*\\)"/\\1/p' | head -n 1)"
+          if [ -z "$IDENTITY" ]; then
+            echo "No Apple Distribution identity was imported."
+            exit 1
+          fi
+          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
       - name: Install provisioning profile
         if: ${{ env.IOS_CERTIFICATE_P12_BASE64 != '' && env.IOS_PROVISIONING_PROFILE_BASE64 != '' && env.APPLE_DEVELOPMENT_TEAM != '' }}
         shell: bash
