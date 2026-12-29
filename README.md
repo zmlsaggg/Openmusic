@@ -63,6 +63,8 @@ See [docs/architecture.md](docs/architecture.md) and [docs/provider-policy.md](d
 
 The desktop app is built with Tauri 2 and uses the system WebView2 runtime. On Windows 10/11 it is distributed as a normal NSIS `.exe` setup installer (current-user installation, no admin rights required by the installer mode).
 
+**[Download OpenMusic for Windows — v0.1.1 (.exe)](https://github.com/zmlsaggg/Openmusic/releases/download/v0.1.1/OpenMusic-0.1.1-windows-x64-setup.exe)**
+
 Run locally:
 
 ```bash
@@ -82,4 +84,4 @@ The installer is produced under `apps/web/src-tauri/target/release/bundle/nsis/`
 
 GitHub Releases publish a Windows setup executable, not a web ZIP. Push a version tag such as `v0.1.2`, or open **Actions → Release → Run workflow** and enter the version. The workflow builds the Tauri app on a Windows runner and attaches the NSIS `.exe` installer.
 
-The old `v0.1.0` release is the original web prototype. The first desktop installer is being published as `v0.1.1`.
+The first Windows desktop installer is published as `v0.1.1`.
