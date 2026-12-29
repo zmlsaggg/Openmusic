@@ -84,7 +84,7 @@ function trackFromObject(value: unknown): ImportedTrack | null {
     ? row.track as Record<string, unknown>
     : row;
   const title = String(getValue(nested, ["trackName", "name", "title"]) ?? "").trim();
-  const artistValue = getValue(nested, ["artistName", "artist", "artists", "artistNames"]);
+  const artistValue = getValue(nested, ["artistName", "artist", "artists", "artistNames", "artistnames"]);
   const artists = splitArtistNames(artistValue);
   const artist = artists.join(", ");
   if (!title || !artist) return null;
