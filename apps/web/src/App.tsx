@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AudioLines,
   ArrowRight,
@@ -10,6 +10,9 @@ import {
   ListMusic,
   MoreHorizontal,
   Plus,
+  Play,
+  Pause,
+  ExternalLink,
   Search,
   Sparkles,
   ThumbsDown,
@@ -18,6 +21,16 @@ import {
   X,
 } from "lucide-react";
 import { getTasteTags, recommendTracks } from "./recommendations";
+import {
+  formatDuration,
+  getEquivalentFullTrackCandidates,
+  getMusicProviders,
+  searchFullTrackSources,
+  setJamendoClientId,
+  type FullTrackResult,
+  type MusicSourceId,
+  type ProviderSearchResult,
+} from "./providers";
 
 type Variant = {
   id: string;
@@ -50,6 +63,7 @@ type Playlist = {
 type QueueItem = {
   trackId: string;
   variantId: string;
+  sourceTrack?: FullTrackResult;
 };
 
 type Page =
@@ -339,6 +353,39 @@ function NavigationLink({ href, label, icon: Icon, active }: NavigationLinkProps
   );
 }
 
+type ProviderTrackRowProps = {
+  track: FullTrackResult;
+  active: boolean;
+  onPlay: (track: FullTrackResult) => void;
+  onAdd: (track: FullTrackResult) => void;
+};
+
+function ProviderTrackRow({ track, active, onPlay, onAdd }: ProviderTrackRowProps) {
+  return (
+    <article className={"provider-track-row" + (active ? " active" : "")}>
+      <button className="provider-track-cover" onClick={() => onPlay(track)} aria-label={"Play " + track.title}>
+        {track.artworkUrl ? <img src={track.artworkUrl} alt="" loading="lazy" onError={(event) => { event.currentTarget.style.display = "none"; }} /> : <AudioLines size={21} />}
+        <span className="provider-cover-play"><Play size={14} fill="currentColor" /></span>
+      </button>
+      <div className="provider-track-copy">
+        <button className="provider-track-title" onClick={() => onPlay(track)}>{track.title}</button>
+        <span>{track.artist}{track.album ? " · " + track.album : ""}</span>
+        <small>
+          {track.providerName}
+          {track.licenseName ? " · " + track.licenseName : ""}
+        </small>
+      </div>
+      <span className="full-track-pill">FULL</span>
+      <span className="provider-track-duration">{formatDuration(track.durationMs)}</span>
+      <div className="provider-track-actions">
+        <button className="subtle-icon" onClick={() => onPlay(track)} aria-label="Слушать"><Play size={15} fill="currentColor" /></button>
+        <button className="subtle-icon" onClick={() => onAdd(track)} aria-label="Добавить в очередь"><Plus size={17} /></button>
+        <a className="subtle-icon provider-source-link" href={track.sourceUrl} target="_blank" rel="noreferrer" aria-label={"Открыть " + track.providerName}><ExternalLink size={15} /></a>
+      </div>
+    </article>
+  );
+}
+
 export default function App() {
   const [route, setRoute] = useState<Route>(() => readRoute());
   const [query, setQuery] = useState("");
@@ -354,6 +401,19 @@ export default function App() {
   const [queueOpen, setQueueOpen] = useState(false);
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
   const [playlistName, setPlaylistName] = useState("");
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [providerResults, setProviderResults] = useState<ProviderSearchResult>({ tracks: [], failures: [] });
+  const [providerSearchLoading, setProviderSearchLoading] = useState(false);
+  const [jamendoClientIdInput, setJamendoClientIdInput] = useState("");
+  const [jamendoConfigVersion, setJamendoConfigVersion] = useState(0);
+  const [currentFullTrack, setCurrentFullTrack] = useState<FullTrackResult | null>(null);
+  const [streamStatus, setStreamStatus] = useState<"idle" | "connecting" | "playing" | "paused" | "error">("idle");
+  const [streamMessage, setStreamMessage] = useState("");
+  const [playbackTime, setPlaybackTime] = useState(0);
+  const [playbackDuration, setPlaybackDuration] = useState(0);
+  const [providerStartupMs, setProviderStartupMs] = useState<Record<string, number>>(
+    () => readStorage("openmusic:provider-startup-ms", {}),
+  );
 
   useEffect(() => {
     const syncRoute = () => setRoute(readRoute());
@@ -378,6 +438,40 @@ export default function App() {
   const currentPlaylist = playlists.find((playlist) => playlist.id === route.playlistId);
   const page: Page = route.page === "playlist" && !currentPlaylist ? "playlists" : route.page;
   const activePage = page === "playlist" ? "playlists" : page;
+
+  useEffect(() => {
+    if (page !== "search" || query.trim().length < 2) {
+      setProviderResults({ tracks: [], failures: [] });
+      setProviderSearchLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setProviderSearchLoading(true);
+      searchFullTrackSources(query, controller.signal)
+        .then((result) => setProviderResults(result))
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted) {
+            setProviderResults({
+              tracks: [],
+              failures: [{ providerId: "audius", message: error instanceof Error ? error.message : "Ошибка поиска" }],
+            });
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setProviderSearchLoading(false);
+        });
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, page, jamendoConfigVersion]);
+
+  useEffect(() => writeStorage("openmusic:provider-startup-ms", providerStartupMs), [providerStartupMs]);
+
   const likedTracks = tracks.filter((track) => likedIds.includes(track.id));
   const recentTracks = recentIds.map((id) => tracks.find((track) => track.id === id)).filter((track): track is Track => Boolean(track));
   const playlistTrackIds = playlists.flatMap((playlist) => playlist.trackIds);
@@ -419,7 +513,127 @@ export default function App() {
     playlist: "Плейлист",
   }[page]);
 
+  function recordProviderStartup(providerId: string, elapsedMs: number) {
+    if (providerId === "audius") return;
+    setProviderStartupMs((current) => {
+      const previous = current[providerId];
+      const nextValue = previous ? previous * 0.7 + elapsedMs * 0.3 : elapsedMs;
+      return { ...current, [providerId]: Math.round(nextValue) };
+    });
+  }
+
+  async function playFullTrack(track: FullTrackResult, excludedProviders: MusicSourceId[] = []) {
+    const candidates = getEquivalentFullTrackCandidates(track, providerResults.tracks).filter((candidate) => !excludedProviders.includes(candidate.providerId));
+    const fallbacks = candidates.slice(1).sort((first, second) => {
+      const firstLatency = providerStartupMs[first.providerId] ?? 10000;
+      const secondLatency = providerStartupMs[second.providerId] ?? 10000;
+      return firstLatency - secondLatency;
+    });
+    const ordered = [track, ...fallbacks];
+    let lastError = "Источник не ответил";
+
+    setCurrentFullTrack(track);
+    setPlaybackTime(0);
+    setPlaybackDuration(track.durationMs / 1000);
+
+    for (let index = 0; index < ordered.length; index += 1) {
+      const candidate = ordered[index];
+      const audio = audioRef.current;
+      if (!audio) {
+        lastError = "Аудиоплеер не инициализирован";
+        break;
+      }
+
+      setCurrentFullTrack(candidate);
+      setStreamStatus("connecting");
+      setStreamMessage(index === 0 ? "Подключаем " + candidate.providerName : "Резервный источник: " + candidate.providerName);
+      const startedAt = performance.now();
+
+      try {
+        await new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const timeout = window.setTimeout(() => finish(new Error("Тайм-аут подключения")), 12000);
+
+          const cleanup = () => {
+            window.clearTimeout(timeout);
+            audio.removeEventListener("playing", onPlaying);
+            audio.removeEventListener("error", onError);
+          };
+
+          const finish = (error?: Error) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            if (error) reject(error);
+            else resolve();
+          };
+
+          const onPlaying = () => finish();
+          const onError = () => finish(new Error("Полный поток не открылся"));
+
+          audio.pause();
+          audio.addEventListener("playing", onPlaying);
+          audio.addEventListener("error", onError);
+          audio.src = candidate.streamUrl;
+          audio.load();
+          audio.play().catch((error: unknown) => {
+            finish(error instanceof Error ? error : new Error("Браузер не разрешил воспроизведение"));
+          });
+        });
+
+        if (candidate.providerId !== "audius") {
+          recordProviderStartup(candidate.providerId, performance.now() - startedAt);
+        }
+        setCurrentFullTrack(candidate);
+        setPlaybackDuration(audio.duration || candidate.durationMs / 1000);
+        setStreamStatus("playing");
+        setStreamMessage(candidate.providerName + " · полный трек");
+        return;
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : "Не удалось открыть источник";
+      }
+    }
+
+    setStreamStatus("error");
+    setStreamMessage("Не удалось подключиться к источникам: " + lastError);
+  }
+
+  function addFullTrackToQueue(track: FullTrackResult) {
+    setQueue((items) => [...items, {
+      trackId: track.providerId + ":" + track.id,
+      variantId: "full",
+      sourceTrack: track,
+    }]);
+  }
+
+  function configureJamendo(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (setJamendoClientId(jamendoClientIdInput)) {
+      setJamendoConfigVersion((version) => version + 1);
+      setJamendoClientIdInput("");
+    }
+  }
+
+  function togglePlayback() {
+    const audio = audioRef.current;
+    if (!audio || !currentFullTrack) return;
+
+    if (audio.paused) {
+      audio.play().then(() => setStreamStatus("playing")).catch(() => {
+        setStreamStatus("error");
+        setStreamMessage("Браузер не разрешил продолжить воспроизведение");
+      });
+    } else {
+      audio.pause();
+      setStreamStatus("paused");
+    }
+  }
+
   function selectTrack(track: Track, variant: Variant) {
+    audioRef.current?.pause();
+    setCurrentFullTrack(null);
+    setStreamStatus("idle");
+    setStreamMessage("");
     setSelectedTrackId(track.id);
     setSelectedVariantId(variant.id);
     setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 40));
@@ -722,7 +936,78 @@ export default function App() {
                 {query && <button onClick={() => setQuery("")} aria-label="Очистить"><X size={17} /></button>}
               </label>
               {!query && <div className="search-hints"><span>Популярное:</span>{["trip-hop", "darkwave", "synthwave", "indie"].map((tag) => <button key={tag} onClick={() => setQuery(tag)}>{tag}</button>)}</div>}
-              {renderTrackRows(filteredTracks)}
+
+              <section className="home-section search-local-section">
+                <SectionHeading title="Каталог OpenMusic" />
+                {renderTrackRows(filteredTracks)}
+              </section>
+
+              <section className="home-section provider-search-section">
+                <div className="section-heading">
+                  <h2>Полные треки из источников</h2>
+                  <span className="provider-count">{providerResults.tracks.length} найдено</span>
+                </div>
+
+                <div className="source-status-list">
+                  {getMusicProviders().map((provider) => (
+                    <div className={"source-status source-" + provider.id} key={provider.id}>
+                      <span className={"source-status-dot" + (provider.state === "ready" ? " ready" : "")} />
+                      <strong>{provider.name}</strong>
+                      <small>{providerStartupMs[provider.id] ? (providerStartupMs[provider.id] / 1000).toFixed(1) + "s start" : provider.detail}</small>
+                    </div>
+                  ))}
+                </div>
+
+                {!getMusicProviders().find((provider) => provider.id === "jamendo")?.configured && (
+                  <form className="provider-setup" onSubmit={configureJamendo}>
+                    <div>
+                      <strong>Подключить Jamendo</strong>
+                      <span>Бесплатный Client ID для API: <a href="https://devportal.jamendo.com/" target="_blank" rel="noreferrer">получить на devportal.jamendo.com</a></span>
+                    </div>
+                    <input
+                      value={jamendoClientIdInput}
+                      onChange={(event) => setJamendoClientIdInput(event.target.value)}
+                      placeholder="Jamendo Client ID"
+                      aria-label="Jamendo Client ID"
+                    />
+                    <button className="primary-button" type="submit" disabled={!jamendoClientIdInput.trim()}>Подключить</button>
+                  </form>
+                )}
+
+                {providerSearchLoading && (
+                  <div className="provider-loading"><span className="loading-spinner" /> Ищем полные версии в подключённых источниках…</div>
+                )}
+
+                {providerResults.failures.length > 0 && (
+                  <div className="provider-errors">
+                    {providerResults.failures.map((failure) => (
+                      <span key={failure.providerId}>{failure.providerId}: {failure.message}</span>
+                    ))}
+                  </div>
+                )}
+
+                {providerResults.tracks.length > 0 ? (
+                  <div className="provider-track-list">
+                    {providerResults.tracks.map((track) => (
+                      <ProviderTrackRow
+                        key={track.providerId + ":" + track.id}
+                        track={track}
+                        active={currentFullTrack?.providerId === track.providerId && currentFullTrack.id === track.id}
+                        onPlay={(item) => { void playFullTrack(item); }}
+                        onAdd={addFullTrackToQueue}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  !providerSearchLoading && query.trim().length >= 2 && providerResults.failures.length === 0 && (
+                    <div className="provider-empty">В этих источниках ничего не найдено. Попробуй другое название или исполнителя.</div>
+                  )
+                )}
+
+                <p className="provider-footnote">
+                  Показываем только полные потоки, доступные через API источников. Превью не выдаются за полноценные треки.
+                </p>
+              </section>
             </>
           )}
 
@@ -785,21 +1070,84 @@ export default function App() {
         </div>
       </main>
 
+      <audio
+        ref={audioRef}
+        preload="none"
+        onTimeUpdate={(event) => setPlaybackTime(event.currentTarget.currentTime)}
+        onLoadedMetadata={(event) => {
+          const duration = event.currentTarget.duration;
+          setPlaybackDuration(Number.isFinite(duration) ? duration : (currentFullTrack?.durationMs ?? 0) / 1000);
+        }}
+        onPause={() => {
+          if (streamStatus === "playing") setStreamStatus("paused");
+        }}
+        onEnded={() => setStreamStatus("paused")}
+        onError={() => {
+          if (streamStatus !== "playing" || !currentFullTrack) return;
+          const failedProvider = currentFullTrack.providerId;
+          const fallback = getEquivalentFullTrackCandidates(currentFullTrack, providerResults.tracks)
+            .find((candidate) => candidate.providerId !== failedProvider);
+          if (fallback) void playFullTrack(fallback, [failedProvider]);
+          else {
+            setStreamStatus("error");
+            setStreamMessage("Поток прервался, подходящего резервного источника не найдено");
+          }
+        }}
+      />
+
       <footer className="player-bar">
         <div className="player-track">
-          <CoverArt track={selectedTrack} className="player-cover" />
-          <div className="player-track-copy"><strong>{selectedTrack.title}</strong><span>{selectedTrack.artist}</span></div>
-          <button className={"player-like" + (likedIds.includes(selectedTrack.id) ? " active" : "")} onClick={() => toggleLike(selectedTrack.id)} aria-label="Нравится">
-            <Heart size={17} fill={likedIds.includes(selectedTrack.id) ? "currentColor" : "none"} />
-          </button>
+          {currentFullTrack ? (
+            currentFullTrack.artworkUrl ? (
+              <img className="player-cover remote-player-cover" src={currentFullTrack.artworkUrl} alt="" />
+            ) : (
+              <div className="player-cover remote-player-fallback"><AudioLines size={20} /></div>
+            )
+          ) : <CoverArt track={selectedTrack} className="player-cover" />}
+          <div className="player-track-copy">
+            <strong>{currentFullTrack?.title ?? selectedTrack.title}</strong>
+            <span>{currentFullTrack?.artist ?? selectedTrack.artist}</span>
+          </div>
+          {!currentFullTrack && (
+            <button className={"player-like" + (likedIds.includes(selectedTrack.id) ? " active" : "")} onClick={() => toggleLike(selectedTrack.id)} aria-label="Нравится">
+              <Heart size={17} fill={likedIds.includes(selectedTrack.id) ? "currentColor" : "none"} />
+            </button>
+          )}
         </div>
         <div className="player-center">
-          <div className="player-state"><span className="player-live-dot" /> Источник не подключён</div>
-          <div className="player-line"><span /></div>
+          <div className="player-state">
+            <span className={"player-live-dot" + (streamStatus === "playing" ? " playing" : "")} />
+            {currentFullTrack ? (streamMessage || currentFullTrack.providerName) : "Демо-каталог · источник не подключён"}
+          </div>
+          <div className="player-controls">
+            <button className="player-play" onClick={togglePlayback} disabled={!currentFullTrack || streamStatus === "connecting"} aria-label={streamStatus === "playing" ? "Пауза" : "Воспроизвести"}>
+              {streamStatus === "playing" ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
+            </button>
+            <input
+              className="player-progress"
+              type="range"
+              min={0}
+              max={Math.max(1, playbackDuration)}
+              step={0.1}
+              value={Math.min(playbackTime, playbackDuration || 0)}
+              disabled={!currentFullTrack || !Number.isFinite(playbackDuration) || playbackDuration <= 0}
+              onChange={(event) => {
+                const nextTime = Number(event.target.value);
+                if (audioRef.current) audioRef.current.currentTime = nextTime;
+                setPlaybackTime(nextTime);
+              }}
+              aria-label="Позиция воспроизведения"
+            />
+            <span className="player-time">{formatDuration(playbackTime * 1000)}</span>
+          </div>
         </div>
         <div className="player-end">
-          <button onClick={() => addToQueue(selectedTrack, selectedVariant)}><Plus size={16} /> В очередь</button>
-          <button className={queueOpen ? "active" : ""} onClick={() => setQueueOpen((value) => !value)} aria-label="Открыть очередь"><ListMusic size={18} /><span>{queue.length}</span></button>
+          <button onClick={() => currentFullTrack ? addFullTrackToQueue(currentFullTrack) : addToQueue(selectedTrack, selectedVariant)}>
+            <Plus size={16} /> В очередь
+          </button>
+          <button className={queueOpen ? "active" : ""} onClick={() => setQueueOpen((value) => !value)} aria-label="Открыть очередь">
+            <ListMusic size={18} /><span>{queue.length}</span>
+          </button>
         </div>
       </footer>
 
@@ -807,6 +1155,16 @@ export default function App() {
         <aside className="queue-drawer">
           <div className="queue-drawer-head"><h2>Очередь</h2><button className="icon-button" onClick={() => setQueueOpen(false)} aria-label="Закрыть"><X size={17} /></button></div>
           {queue.length === 0 ? <div className="queue-empty">Очередь пуста</div> : queue.map((item, index) => {
+            if (item.sourceTrack) {
+              const sourceTrack = item.sourceTrack;
+              return (
+                <div className="queue-drawer-row" key={item.trackId + index}>
+                  <button onClick={() => { void playFullTrack(sourceTrack); }}><strong>{sourceTrack.title}</strong><span>{sourceTrack.artist} · {sourceTrack.providerName}</span></button>
+                  <button className="icon-button" onClick={() => setQueue((items) => items.filter((_, itemIndex) => itemIndex !== index))} aria-label="Убрать из очереди"><X size={14} /></button>
+                </div>
+              );
+            }
+
             const track = tracks.find((entry) => entry.id === item.trackId);
             const variant = track?.variants.find((entry) => entry.id === item.variantId);
             if (!track || !variant) return null;

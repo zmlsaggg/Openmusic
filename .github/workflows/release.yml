@@ -1,13 +1,15 @@
-name: Release
+name: Windows Release
 
 on:
   push:
+    branches:
+      - "publish/**"
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag to create (for example v0.1.2)"
+        description: "Release tag (for example v0.1.2)"
         required: true
         default: "v0.1.2"
         type: string
@@ -47,9 +49,10 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ inputs.tag_name || github.ref_name }}"
+          $tag = $tag -replace '^publish/', ''
           $version = $tag -replace '^v', ''
           if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$') {
-            throw "Invalid release tag: $tag"
+            throw "Invalid release ref: $tag"
           }
           "version=$version" >> $env:GITHUB_OUTPUT
 
@@ -60,14 +63,14 @@ jobs:
           TAURI_CONFIG: ${{ format('{{"version":"{0}"}}', steps.version.outputs.version) }}
         with:
           projectPath: apps/web
-          tagName: ${{ inputs.tag_name || (github.ref_type == 'tag' && github.ref_name) || 'v0.1.1' }}
-          releaseName: OpenMusic ${{ inputs.tag_name || (github.ref_type == 'tag' && github.ref_name) || 'v0.1.1' }}
+          tagName: v${{ steps.version.outputs.version }}
+          releaseName: OpenMusic v${{ steps.version.outputs.version }}
           releaseBody: |
             ## OpenMusic Windows installer
 
-            Download the **NSIS setup executable** to install OpenMusic on Windows 10/11 (x64).
+            Download the NSIS setup executable to install OpenMusic on Windows 10/11 (x64).
 
-            This is an early desktop preview. Catalogue data is currently demo data; live music providers and streaming playback are not connected yet.
+            This version adds full-track discovery through supported Audius, Jamendo and Internet Archive APIs. Provider restrictions and attribution requirements apply. Sources stream directly; OpenMusic does not host or mirror audio.
           releaseCommitish: ${{ github.sha }}
           releaseDraft: false
           prerelease: false
