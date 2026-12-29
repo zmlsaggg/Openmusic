@@ -102,22 +102,17 @@ async function getSoundsFromWidget(embedHtml: string, signal?: AbortSignal): Pro
       let settled = false;
       const timeout = window.setTimeout(() => finish(new Error("SoundCloud не отдал список треков.")), 15000);
       const abort = () => finish(new DOMException("Aborted", "AbortError"));
-      const finish = (error?: Error) => {
+      const finish = (error?: Error, sounds: SoundCloudSound[] = []) => {
         if (settled) return;
         settled = true;
         window.clearTimeout(timeout);
         signal?.removeEventListener("abort", abort);
         if (error) reject(error);
+        else resolve(sounds);
       };
       signal?.addEventListener("abort", abort, { once: true });
       widget.bind(windowWithApi.SC!.Widget.Events.READY, () => {
-        widget.getSounds((sounds) => {
-          if (settled) return;
-          settled = true;
-          window.clearTimeout(timeout);
-          signal?.removeEventListener("abort", abort);
-          resolve(Array.isArray(sounds) ? sounds : []);
-        });
+        widget.getSounds((sounds) => finish(undefined, Array.isArray(sounds) ? sounds : []));
       });
     });
   } finally {
