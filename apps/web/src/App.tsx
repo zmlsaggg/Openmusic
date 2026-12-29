@@ -954,11 +954,11 @@ export default function App() {
               <div className="taste-tags">{tasteTags.slice(0, 3).map((tag) => <span key={tag}>{tag}</span>)}</div>
             </div>
           )}
-          <div className="profile">
-            <div className="profile-avatar">O</div>
-            <div><strong>Гость</strong><span>Данные хранятся на устройстве</span></div>
+          <button className="profile profile-button" onClick={() => { window.location.hash = "#/settings"; }} aria-label="Открыть профиль и источники">
+            <div className="profile-avatar">{(profileName.trim()[0] || "O").toLocaleUpperCase()}</div>
+            <div><strong>{profileName.trim() || "Гость"}</strong><span>Профиль и источники</span></div>
             <MoreHorizontal size={17} />
-          </div>
+          </button>
         </div>
       </aside>
 
@@ -976,7 +976,11 @@ export default function App() {
             />
             {query && <button type="button" onClick={() => setQuery("")} aria-label="Очистить поиск"><X size={15} /></button>}
           </label>
-          <div className="topbar-actions"><div className="top-avatar">O</div></div>
+          <div className="topbar-actions">
+            <button className="top-avatar" onClick={() => { window.location.hash = "#/settings"; }} aria-label="Профиль и источники">
+              {(profileName.trim()[0] || "O").toLocaleUpperCase()}
+            </button>
+          </div>
         </header>
 
         <div className="content">
@@ -1444,6 +1448,7 @@ export default function App() {
           { label: "Поиск", page: "search" as Page, href: "#/search", icon: Search },
           { label: "Музыка", page: "library" as Page, href: "#/library", icon: Library },
           { label: "Любимое", page: "liked" as Page, href: "#/liked", icon: Heart },
+          { label: "Профиль", page: "settings" as Page, href: "#/settings", icon: Settings },
         ].map((item) => (
           <NavigationLink key={item.page} href={item.href} label={item.label} icon={item.icon} active={activePage === item.page} />
         ))}
