@@ -80,8 +80,8 @@ export class Mp3ArchiveSource implements IMetadataSource {
   }
 
   async import(input: SourceImportInput, _context: SourceImportContext): Promise<SourceImportResult> {
-    const schemaTracks = parseMusicHtml(input.value);
-    const cards = extractTrackCards(input.value);
+    const schemaTracks = parseMusicHtml(input.value, input.sourceUrl);
+    const cards = extractTrackCards(input.value, input.sourceUrl);
     const tracks = [...schemaTracks, ...cards];
     if (!tracks.length) {
       throw new Error("Архивная страница не содержит распознаваемые карточки треков. Нужны data-track или schema.org MusicRecording.");
