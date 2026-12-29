@@ -392,7 +392,7 @@ function ProviderTrackRow({ track, active, onPlay, onAdd }: ProviderTrackRowProp
           {track.licenseName ? " · " + track.licenseName : ""}
         </small>
       </div>
-      <span className="full-track-pill">FULL</span>
+      <span className="full-track-pill">{track.playbackKind === "youtube" ? "VIDEO" : "FULL"}</span>
       <span className="provider-track-duration">{formatDuration(track.durationMs)}</span>
       <div className="provider-track-actions">
         <button className="subtle-icon" onClick={() => onPlay(track)} aria-label="Слушать"><Play size={15} fill="currentColor" /></button>
@@ -1347,9 +1347,6 @@ export default function App() {
         onLoadedMetadata={(event) => {
           const duration = event.currentTarget.duration;
           setPlaybackDuration(Number.isFinite(duration) ? duration : (currentFullTrack?.durationMs ?? 0) / 1000);
-        }}
-        onPause={() => {
-          if (streamStatus === "playing") setStreamStatus("paused");
         }}
         onEnded={() => setStreamStatus("paused")}
         onError={() => {
