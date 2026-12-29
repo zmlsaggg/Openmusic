@@ -1043,7 +1043,7 @@ export default function App() {
         countImportedPlay(track.id);
       } else {
         const catalogPage = track.sources.find((source) =>
-          source.platform === "mp3-archive" && /^https?:\\/\\//i.test(source.url),
+          source.platform === "mp3-archive" && /^https?:\/\//i.test(source.url),
         );
         if (catalogPage) {
           const sitePlayer: FullTrackResult = {
