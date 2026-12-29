@@ -546,7 +546,7 @@ export default function App() {
 
       setCurrentFullTrack(candidate);
       setStreamStatus("connecting");
-      setStreamMessage(index === 0 ? "Подключаем " + candidate.providerName : candidate.providerName + " не ответил · пробуем " + candidate.providerName);
+      setStreamMessage(index === 0 ? "Подключаем " + candidate.providerName : "Резервный источник: " + candidate.providerName);
       const startedAt = performance.now();
 
       try {
