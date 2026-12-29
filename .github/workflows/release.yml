@@ -70,7 +70,7 @@ jobs:
 
             Download the NSIS setup executable to install OpenMusic on Windows 10/11 (x64).
 
-            This version adds a working local profile and source manager, full-length official YouTube embeds, user-managed direct audio URLs, and multi-server OpenSubsonic/Navidrome library search and streaming. Audius, Jamendo and licensed Internet Archive sources remain available. Provider restrictions and attribution requirements apply. OpenMusic does not scrape search results, extract DRM streams, host or mirror third-party audio.
+            This version adds a working local profile and source manager, official YouTube and SoundCloud embedded players, SoundCloud playable-track search, user-managed direct audio URLs, and multi-server OpenSubsonic/Navidrome library search and streaming. Audius, Jamendo and licensed Internet Archive sources remain available. Provider restrictions and attribution requirements apply. OpenMusic does not scrape search results, extract DRM streams, host or mirror third-party audio.
           releaseCommitish: ${{ github.sha }}
           releaseDraft: false
           prerelease: false

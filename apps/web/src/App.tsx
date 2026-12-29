@@ -36,6 +36,8 @@ import {
   setJamendoClientId,
   setYouTubeApiKey,
   hasYouTubeApiKey,
+  setSoundCloudAccessToken,
+  hasSoundCloudAccessToken,
   getOpenSubsonicSources,
   connectOpenSubsonicSource,
   removeOpenSubsonicSource,
@@ -393,7 +395,7 @@ function ProviderTrackRow({ track, active, onPlay, onAdd }: ProviderTrackRowProp
           {track.licenseName ? " · " + track.licenseName : ""}
         </small>
       </div>
-      <span className="full-track-pill">{track.playbackKind === "youtube" ? "VIDEO" : "FULL"}</span>
+      <span className="full-track-pill">{track.playbackKind === "youtube" ? "VIDEO" : track.playbackKind === "soundcloud" ? "SC" : "FULL"}</span>
       <span className="provider-track-duration">{formatDuration(track.durationMs)}</span>
       <div className="provider-track-actions">
         <button className="subtle-icon" onClick={() => onPlay(track)} aria-label="Слушать"><Play size={15} fill="currentColor" /></button>
@@ -426,6 +428,9 @@ export default function App() {
   const [profileName, setProfileName] = useState<string>(() => readStorage("openmusic:profile-name", "Гость"));
   const [youtubeKeyInput, setYoutubeKeyInput] = useState("");
   const [youtubeKeyConfigured, setYoutubeKeyConfigured] = useState(hasYouTubeApiKey());
+  const [soundCloudTokenInput, setSoundCloudTokenInput] = useState("");
+  const [soundCloudConfigured, setSoundCloudConfigured] = useState(hasSoundCloudAccessToken());
+  const [soundCloudTrack, setSoundCloudTrack] = useState<FullTrackResult | null>(null);
   const [openSubsonicName, setOpenSubsonicName] = useState("");
   const [openSubsonicUrl, setOpenSubsonicUrl] = useState("");
   const [openSubsonicKey, setOpenSubsonicKey] = useState("");
@@ -579,6 +584,7 @@ export default function App() {
   ) {
     if (track.playbackKind === "youtube" && track.youtubeVideoId) {
       audioRef.current?.pause();
+      setSoundCloudTrack(null);
       setCurrentFullTrack(track);
       setYoutubeTrack(track);
       setPlaybackTime(0);
@@ -588,7 +594,20 @@ export default function App() {
       return;
     }
 
+    if (track.playbackKind === "soundcloud") {
+      audioRef.current?.pause();
+      setYoutubeTrack(null);
+      setSoundCloudTrack(track);
+      setCurrentFullTrack(track);
+      setPlaybackTime(0);
+      setPlaybackDuration(track.durationMs / 1000);
+      setStreamStatus("playing");
+      setStreamMessage("Официальный SoundCloud-плеер · full track");
+      return;
+    }
+
     setYoutubeTrack(null);
+    setSoundCloudTrack(null);
     const candidates = getEquivalentFullTrackCandidates(track, availableResults)
       .filter((candidate) => !excludedProviders.includes(candidate.providerId));
     const fallbacks = candidates.slice(1).sort((first, second) => {
@@ -666,6 +685,7 @@ export default function App() {
   }
 
   function selectDemoTrack(track: Track) {
+    audioRef.current?.pause();
     const term = track.artist + " " + track.title;
     setSelectedTrackId(track.id);
     setSelectedVariantId(track.variants[0].id);
@@ -715,6 +735,25 @@ export default function App() {
       setYoutubeKeyInput("");
       setJamendoConfigVersion((version) => version + 1);
     }
+  }
+
+  function configureSoundCloud(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (setSoundCloudAccessToken(soundCloudTokenInput)) {
+      setSoundCloudConfigured(Boolean(soundCloudTokenInput.trim()));
+      setSoundCloudTokenInput("");
+      setJamendoConfigVersion((version) => version + 1);
+    }
+  }
+
+  function disconnectSoundCloud() {
+    setSoundCloudAccessToken("");
+    setSoundCloudConfigured(false);
+    setSoundCloudTrack(null);
+    setCurrentFullTrack((current) => current?.providerId === "soundcloud" ? null : current);
+    setStreamStatus("idle");
+    setStreamMessage("");
+    setJamendoConfigVersion((version) => version + 1);
   }
 
   async function addOpenSubsonic(event: FormEvent<HTMLFormElement>) {
@@ -1252,6 +1291,19 @@ export default function App() {
                 </div>
 
                 <div className="settings-subsection">
+                  <div className="settings-subhead"><AudioLines size={17} /><div><strong>SoundCloud · полный каталог</strong><span>Поиск только треков со статусом playable, воспроизведение через официальный SoundCloud Widget</span></div></div>
+                  <form className="settings-inline-form" onSubmit={configureSoundCloud}>
+                    <label className="settings-field">
+                      <span>SoundCloud OAuth access token</span>
+                      <input type="password" autoComplete="off" value={soundCloudTokenInput} onChange={(event) => setSoundCloudTokenInput(event.target.value)} placeholder={soundCloudConfigured ? "Токен подключён на эту сессию" : "Вставь access token"} />
+                    </label>
+                    <button className="primary-button" type="submit" disabled={!soundCloudTokenInput.trim()}>Подключить</button>
+                  </form>
+                  {soundCloudConfigured && <button className="provider-disconnect" type="button" onClick={disconnectSoundCloud}>Отключить SoundCloud</button>}
+                  <p className="settings-note">Нужен токен приложения SoundCloud Developer. Регистрация приложения сейчас требует Artist Pro. Создай приложение на <a href="https://developers.soundcloud.com/" target="_blank" rel="noreferrer">SoundCloud Developers</a> и получи OAuth token через официальный поток. Токен хранится только в текущей сессии; срок жизни access token около часа. SoundCloud возвращает статус playable/preview/blocked — OpenMusic показывает только playable, а проигрывание идёт через официальный виджет с автором и ссылкой на оригинал.</p>
+                </div>
+
+                <div className="settings-subsection">
                   <div className="settings-subhead"><AudioLines size={17} /><div><strong>Jamendo</strong><span>Лицензированная независимая музыка</span></div></div>
                   <form className="settings-inline-form" onSubmit={configureJamendo}>
                     <label className="settings-field">
@@ -1341,6 +1393,27 @@ export default function App() {
         </aside>
       )}
 
+      {soundCloudTrack && (
+        <aside className="youtube-player-dock soundcloud-player-dock" aria-label="Официальный SoundCloud-плеер">
+          <div className="youtube-player-head">
+            <div><strong>{soundCloudTrack.title}</strong><span>{soundCloudTrack.artist} · SoundCloud full track</span></div>
+            <button className="icon-button" onClick={() => {
+              setSoundCloudTrack(null);
+              setCurrentFullTrack((current) => current?.providerId === "soundcloud" ? null : current);
+              setStreamStatus("idle");
+              setStreamMessage("");
+            }} aria-label="Закрыть SoundCloud-плеер"><X size={16} /></button>
+          </div>
+          <iframe
+            src={"https://w.soundcloud.com/player/?url=" + encodeURIComponent(soundCloudTrack.sourceUrl) + "&auto_play=true&hide_related=true&show_comments=false&show_user=true&show_reposts=false&visual=false"}
+            title={soundCloudTrack.title + " — " + soundCloudTrack.artist}
+            allow="autoplay"
+            referrerPolicy="strict-origin-when-cross-origin"
+          />
+          <a href={soundCloudTrack.sourceUrl} target="_blank" rel="noreferrer">Открыть оригинал на SoundCloud <ExternalLink size={12} /></a>
+        </aside>
+      )}
+
       <audio
         ref={audioRef}
         preload="none"
@@ -1351,7 +1424,7 @@ export default function App() {
         }}
         onEnded={() => setStreamStatus("paused")}
         onError={() => {
-          if (streamStatus !== "playing" || !currentFullTrack || currentFullTrack.playbackKind === "youtube") return;
+          if (streamStatus !== "playing" || !currentFullTrack || (currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio")) return;
           const failedProvider = currentFullTrack.providerId;
           const fallback = getEquivalentFullTrackCandidates(currentFullTrack, providerResults.tracks)
             .find((candidate) => candidate.providerId !== failedProvider);
@@ -1388,7 +1461,7 @@ export default function App() {
             {currentFullTrack ? (streamMessage || currentFullTrack.providerName) : (streamStatus === "error" ? streamMessage : "Нажми на трек — ищем полную версию в источниках")}
           </div>
           <div className="player-controls">
-            <button className="player-play" onClick={togglePlayback} disabled={!currentFullTrack || currentFullTrack.playbackKind === "youtube" || streamStatus === "connecting"} aria-label={streamStatus === "playing" ? "Пауза" : "Воспроизвести"}>
+            <button className="player-play" onClick={togglePlayback} disabled={!currentFullTrack || (currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio") || streamStatus === "connecting"} aria-label={streamStatus === "playing" ? "Пауза" : "Воспроизвести"}>
               {streamStatus === "playing" ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
             </button>
             <input
@@ -1398,7 +1471,7 @@ export default function App() {
               max={Math.max(1, playbackDuration)}
               step={0.1}
               value={Math.min(playbackTime, playbackDuration || 0)}
-              disabled={!currentFullTrack || !Number.isFinite(playbackDuration) || playbackDuration <= 0}
+              disabled={!currentFullTrack || (currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio") || !Number.isFinite(playbackDuration) || playbackDuration <= 0}
               onChange={(event) => {
                 const nextTime = Number(event.target.value);
                 if (audioRef.current) audioRef.current.currentTime = nextTime;

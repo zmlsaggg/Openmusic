@@ -47,6 +47,16 @@ Record:
 - Some videos may be region-restricted, removed or blocked from embedding. The original YouTube link remains available.
 - API keys are supplied by the user and restricted to the YouTube Data API and the app's origins.
 
+### SoundCloud
+
+- Uses the official SoundCloud API search endpoint and the `access=playable` filter.
+- Requires an application access token supplied by the user; the token is stored in session memory only. SoundCloud currently documents an Artist Pro requirement for application registration.
+- Excludes `preview` and `blocked` results.
+- Access tokens expire after roughly one hour; users renew/re-enter their token as required.
+- Playback uses the official SoundCloud Widget embedded player, not extracted stream URLs.
+- Preserves the original track permalink and creator attribution. Follow SoundCloud's branding and attribution requirements.
+- Respect API rate limits and token expiration.
+
 ### OpenSubsonic / Navidrome
 
 - Uses the documented ping, search3, stream and getCoverArt endpoints.

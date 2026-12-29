@@ -38,10 +38,11 @@ Each adapter declares its capabilities and operational rules. Implementations li
 - Jamendo: official v3 API and per-track Creative Commons metadata.
 - Internet Archive: item metadata search restricted to explicit Creative Commons/public-domain licences.
 - YouTube: official Data API v3 search plus an official YouTube iframe player. Video streams are never extracted.
+- SoundCloud: official API search filtered to playable tracks, with playback in the SoundCloud Widget and no media-stream extraction.
 - OpenSubsonic: user-entered server URLs, API-key connection checks, search3 discovery and stream media retrieval. Compatible implementations such as Navidrome can be added as separate instances.
 - Direct URL: a user-entered HTTP(S) stream URL and local metadata. No site crawling or path enumeration.
 
-Server display names and base URLs are stored locally. User server API keys remain in session memory/session storage and are re-entered after a full restart. YouTube API key is session-only. Jamendo Client ID is stored locally.
+Server display names and base URLs are stored locally. User server API keys remain in session memory/session storage and are re-entered after a full restart. YouTube and SoundCloud tokens are session-only. Jamendo Client ID is stored locally.
 
 ## Playback router
 
