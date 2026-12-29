@@ -36,8 +36,7 @@ import {
   setJamendoClientId,
   setYouTubeApiKey,
   hasYouTubeApiKey,
-  setSoundCloudAccessToken,
-  hasSoundCloudAccessToken,
+  getYouTubeApiKey,
   getOpenSubsonicSources,
   connectOpenSubsonicSource,
   removeOpenSubsonicSource,
@@ -50,6 +49,9 @@ import {
   type MusicSourceId,
   type ProviderSearchResult,
 } from "./providers";
+import { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
+import { PopularityEngine } from "./catalog/PopularityEngine";
+import type { ImportedCollection, ImportedTrack, ArtistPopularity, SourceImportInput } from "./catalog/types";
 
 type Variant = {
   id: string;
@@ -94,11 +96,14 @@ type Page =
   | "history"
   | "playlists"
   | "playlist"
-  | "settings";
+  | "settings"
+  | "imports"
+  | "artist";
 
 type Route = {
   page: Page;
   playlistId?: string;
+  artistName?: string;
 };
 
 const tracks: Track[] = [
@@ -219,6 +224,7 @@ const collectionLinks = [
   { label: "Мне нравится", page: "liked" as Page, href: "#/liked", icon: Heart },
   { label: "История", page: "history" as Page, href: "#/history", icon: Clock3 },
   { label: "Плейлисты", page: "playlists" as Page, href: "#/playlists", icon: ListMusic },
+  { label: "Перенос музыки", page: "imports" as Page, href: "#/imports", icon: ArrowRight },
 ];
 
 const moodFilters = [
@@ -242,7 +248,15 @@ function readRoute(): Route {
     }
   }
 
-  if (["wave", "search", "library", "liked", "history", "playlists", "settings"].includes(page)) {
+  if (page === "artist" && parts[1]) {
+    try {
+      return { page: "artist", artistName: decodeURIComponent(parts[1]) };
+    } catch {
+      return { page: "imports" };
+    }
+  }
+
+  if (["wave", "search", "library", "liked", "history", "playlists", "settings", "imports"].includes(page)) {
     return { page };
   }
 
@@ -1526,6 +1540,7 @@ export default function App() {
           { label: "Поиск", page: "search" as Page, href: "#/search", icon: Search },
           { label: "Музыка", page: "library" as Page, href: "#/library", icon: Library },
           { label: "Любимое", page: "liked" as Page, href: "#/liked", icon: Heart },
+          { label: "Перенос", page: "imports" as Page, href: "#/imports", icon: ListMusic },
           { label: "Профиль", page: "settings" as Page, href: "#/settings", icon: Settings },
         ].map((item) => (
           <NavigationLink key={item.page} href={item.href} label={item.label} icon={item.icon} active={activePage === item.page} />
