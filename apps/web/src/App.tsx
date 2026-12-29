@@ -352,6 +352,39 @@ function NavigationLink({ href, label, icon: Icon, active }: NavigationLinkProps
   );
 }
 
+type ProviderTrackRowProps = {
+  track: FullTrackResult;
+  active: boolean;
+  onPlay: (track: FullTrackResult) => void;
+  onAdd: (track: FullTrackResult) => void;
+};
+
+function ProviderTrackRow({ track, active, onPlay, onAdd }: ProviderTrackRowProps) {
+  return (
+    <article className={"provider-track-row" + (active ? " active" : "")}>
+      <button className="provider-track-cover" onClick={() => onPlay(track)} aria-label={"Play " + track.title}>
+        {track.artworkUrl ? <img src={track.artworkUrl} alt="" loading="lazy" onError={(event) => { event.currentTarget.style.display = "none"; }} /> : <AudioLines size={21} />}
+        <span className="provider-cover-play"><Play size={14} fill="currentColor" /></span>
+      </button>
+      <div className="provider-track-copy">
+        <button className="provider-track-title" onClick={() => onPlay(track)}>{track.title}</button>
+        <span>{track.artist}{track.album ? " · " + track.album : ""}</span>
+        <small>
+          {track.providerName}
+          {track.licenseName ? " · " + track.licenseName : ""}
+        </small>
+      </div>
+      <span className="full-track-pill">FULL</span>
+      <span className="provider-track-duration">{formatDuration(track.durationMs)}</span>
+      <div className="provider-track-actions">
+        <button className="subtle-icon" onClick={() => onPlay(track)} aria-label="Слушать"><Play size={15} fill="currentColor" /></button>
+        <button className="subtle-icon" onClick={() => onAdd(track)} aria-label="Добавить в очередь"><Plus size={17} /></button>
+        <a className="subtle-icon provider-source-link" href={track.sourceUrl} target="_blank" rel="noreferrer" aria-label={"Открыть " + track.providerName}><ExternalLink size={15} /></a>
+      </div>
+    </article>
+  );
+}
+
 export default function App() {
   const [route, setRoute] = useState<Route>(() => readRoute());
   const [query, setQuery] = useState("");
