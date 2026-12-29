@@ -91,7 +91,7 @@ The local recommendation engine uses likes, recent selections, playlist addition
 
 OpenMusic uses Tauri 2 and the system WebView2 runtime. Windows builds are distributed as an NSIS setup EXE (current-user installation).
 
-**[Download OpenMusic for Windows — v0.1.3](https://github.com/zmlsaggg/Openmusic/releases/download/v0.1.3/OpenMusic-0.1.3-windows-x64-setup.exe)**
+**[Download OpenMusic for Windows — v0.1.4](https://github.com/zmlsaggg/Openmusic/releases/download/v0.1.4/OpenMusic-0.1.4-windows-x64-setup.exe)**
 
 Build locally on Windows:
 
@@ -102,7 +102,7 @@ npm run desktop:build
 
 ## Releases
 
-GitHub Actions builds the Windows installer when a version tag such as v0.1.3 is pushed, when a publish/** release branch is pushed, or when the Release workflow is started manually. Ordinary pushes to main do not trigger the release workflow.
+GitHub Actions builds the Windows installer when a version tag such as v0.1.4 is pushed, when a publish/** release branch is pushed, or when the Release workflow is started manually. Ordinary pushes to main do not trigger the release workflow.
 
 ## Architecture and provider rules
 
