@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (for example v0.1.5)"
+        description: "Release tag (for example v0.1.6)"
         required: true
-        default: "v0.1.5"
+        default: "v0.1.6"
         type: string
 
 permissions:
@@ -70,7 +70,7 @@ jobs:
 
             Download the NSIS setup executable to install OpenMusic on Windows 10/11 (x64).
 
-            This version adds a working local profile and source manager, official YouTube and SoundCloud embedded players, SoundCloud playable-track search, user-managed direct audio URLs, and multi-server OpenSubsonic/Navidrome library search and streaming. Audius, Jamendo and licensed Internet Archive sources remain available. Provider restrictions and attribution requirements apply. OpenMusic does not scrape search results, extract DRM streams, host or mirror third-party audio.
+            This version adds free playlist metadata import from Spotify account exports, public Yandex Music playlists, SoundCloud oEmbed/Widget and YouTube playlists; a TypeScript CatalogAggregatorService; source health validation; duplicate aggregation; popularity ranking and artist profiles. The paid SoundCloud Developer API is not used, Spotify Premium API access is not required, and OpenMusic never downloads or mirrors music from those services.
           releaseCommitish: ${{ github.sha }}
           releaseDraft: false
           prerelease: false
