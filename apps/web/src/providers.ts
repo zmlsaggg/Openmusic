@@ -735,6 +735,7 @@ function searchDirectAudio(query: string): FullTrackResult[] {
 
 export function getMusicProviders(): ProviderHealth[] {
   const connectedCount = openSubsonicSources.filter((source) => Boolean(getOpenSubsonicSecret(source.id))).length;
+  const savedCount = openSubsonicSources.length;
   return [
     {
       id: "audius",
@@ -755,7 +756,11 @@ export function getMusicProviders(): ProviderHealth[] {
       name: "OpenSubsonic / Navidrome",
       configured: connectedCount > 0,
       state: connectedCount > 0 ? "ready" : "needs_setup",
-      detail: connectedCount > 0 ? connectedCount + " подключено" : "Подключи свой музыкальный сервер",
+      detail: connectedCount > 0
+        ? connectedCount + " подключено"
+        : savedCount > 0
+          ? savedCount + " сохранено · повторно введи API key"
+          : "Подключи свой музыкальный сервер",
     },
     {
       id: "jamendo",
