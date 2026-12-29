@@ -4,17 +4,14 @@ on:
   push:
     tags:
       - "v*"
+    branches:
+      - "main"
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag to create (for example v0.1.0)"
+        description: "Release tag to create (for example v0.1.2)"
         required: true
-        default: "v0.1.1"
-        type: string
-      target_commitish:
-        description: "Branch or commit to release"
-        required: true
-        default: "main"
+        default: "v0.1.2"
         type: string
 
 permissions:
@@ -25,48 +22,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-release:
-    runs-on: ubuntu-latest
+  windows-installer:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Publish OpenMusic Windows installer v0.1.1'
+    runs-on: windows-latest
     steps:
-      - name: Check out release source
+      - name: Check out source
         uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.target_commitish || github.ref }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
           node-version: 22
 
-      - name: Install dependencies
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Type-check
-        run: npm run typecheck
-
-      - name: Build production web client
-        run: npm run build
-
-      - name: Package web release
-        env:
-          RELEASE_TAG: ${{ inputs.tag_name || github.ref_name }}
-        run: |
-          mkdir -p release
-          (cd apps/web/dist && zip -qr "$GITHUB_WORKSPACE/release/OpenMusic-web-${RELEASE_TAG}.zip" .)
-          sha256sum "release/OpenMusic-web-${RELEASE_TAG}.zip" > "release/OpenMusic-web-${RELEASE_TAG}.zip.sha256"
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ inputs.tag_name || github.ref_name }}
-          target_commitish: ${{ inputs.target_commitish || github.sha }}
-          name: OpenMusic ${{ inputs.tag_name || github.ref_name }}
-          generate_release_notes: true
-          files: |
-            release/OpenMusic-web-${{ inputs.tag_name || github.ref_name }}.zip
-            release/OpenMusic-web-${{ inputs.tag_name || github.ref_name }}.zip.sha256
-          fail_on_unmatched_files: true
-          draft: false
-          prerelease: false
+      - name: Build Windows installer and publish Release
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/web
+          tagName: ${{ inputs.tag_name || (github.ref_type == 'tag' && github.ref_name) || 'v0.1.1' }}
+          releaseName: OpenMusic ${{ inputs.tag_name || (github.ref_type == 'tag' && github.ref_name) || 'v0.1.1' }}
+          releaseBody: |
+            ## OpenMusic Windows installer
+
+            Download the **NSIS setup executable** to install OpenMusic on Windows 10/11 (x64).
+
+            This is an early desktop preview. Catalogue data is currently demo data; live music providers and streaming playback are not connected yet.
+          releaseCommitish: ${{ github.sha }}
+          releaseDraft: false
+          prerelease: false
+          generateReleaseNotes: true
+          args: "--bundles nsis"
+          uploadUpdaterJson: false
+          releaseAssetNamePattern: "OpenMusic-[version]-[platform]-[arch][setup].[ext]"
