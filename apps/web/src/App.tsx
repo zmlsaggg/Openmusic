@@ -1216,6 +1216,116 @@ export default function App() {
               </section>
             </>
           )}
+
+          {page === "settings" && (
+            <>
+              <div className="page-intro settings-intro">
+                <div><h1>Профиль и источники</h1><span>Локальный профиль и подключённые музыкальные библиотеки</span></div>
+              </div>
+
+              <section className="settings-panel profile-settings-panel">
+                <div className="settings-panel-title"><UserRound size={18} /><div><strong>Профиль</strong><span>Пока без регистрации и облачной синхронизации</span></div></div>
+                <label className="settings-field">
+                  <span>Имя профиля</span>
+                  <input value={profileName} onChange={(event) => setProfileName(event.target.value)} placeholder="Как тебя показывать?" maxLength={32} />
+                </label>
+                <p className="settings-note">Имя, лайки, история и плейлисты хранятся локально в этом приложении. Учётная запись OpenMusic и синхронизация между устройствами пока не реализованы.</p>
+              </section>
+
+              <section className="settings-panel">
+                <div className="settings-panel-title"><Server size={18} /><div><strong>Каталоги и музыкальные серверы</strong><span>Подключай свои серверы и ищи в их полной музыкальной библиотеке</span></div></div>
+
+                <div className="source-provider-list">
+                  {getMusicProviders().map((provider) => (
+                    <div className="source-provider-card" key={provider.id}>
+                      <span className={"source-status-dot" + (provider.state === "ready" ? " ready" : "")} />
+                      <div><strong>{provider.name}</strong><small>{provider.detail}</small></div>
+                      <span className={"source-provider-state" + (provider.configured ? " connected" : "")}>{provider.configured ? "Доступен" : "Настройка"}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="settings-subsection">
+                  <div className="settings-subhead"><Youtube size={17} /><div><strong>YouTube · официальный видеоплеер</strong><span>Полные официальные клипы и музыкальные видео, без извлечения аудиопотока</span></div></div>
+                  <form className="settings-inline-form" onSubmit={configureYouTube}>
+                    <label className="settings-field">
+                      <span>YouTube Data API v3 key</span>
+                      <input type="password" autoComplete="off" value={youtubeKeyInput} onChange={(event) => setYoutubeKeyInput(event.target.value)} placeholder={youtubeKeyConfigured ? "Ключ задан на эту сессию" : "Вставь API key"} />
+                    </label>
+                    <button className="primary-button" type="submit" disabled={!youtubeKeyInput.trim()}>Подключить</button>
+                  </form>
+                  <p className="settings-note">Создай ключ в <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noreferrer">Google Cloud Console</a> и включи YouTube Data API v3. Ограничь ключ этим API и своим доменом. Для обычного поиска используется квота API; ключ хранится только до закрытия приложения. Плеер остаётся встроенным плеером YouTube.</p>
+                  <div className="quick-source-examples">
+                    <button type="button" onClick={() => { setQuery("Платина Король"); window.location.hash = "#/search"; }}>Платина — Король</button>
+                    <button type="button" onClick={() => { setQuery("MORGENSHTERN Cadillac"); window.location.hash = "#/search"; }}>MORGENSHTERN — Cadillac</button>
+                  </div>
+                </div>
+
+                <div className="settings-subsection">
+                  <div className="settings-subhead"><AudioLines size={17} /><div><strong>Jamendo</strong><span>Лицензированная независимая музыка</span></div></div>
+                  <form className="settings-inline-form" onSubmit={configureJamendo}>
+                    <label className="settings-field">
+                      <span>Jamendo Client ID</span>
+                      <input value={jamendoSettingsInput} onChange={(event) => setJamendoSettingsInput(event.target.value)} placeholder="Client ID" />
+                    </label>
+                    <button className="primary-button" type="submit" disabled={!jamendoSettingsInput.trim()}>Сохранить</button>
+                  </form>
+                  <p className="settings-note">Ключ можно получить на <a href="https://devportal.jamendo.com/" target="_blank" rel="noreferrer">Jamendo Developer Portal</a>. Бесплатное использование API ограничено некоммерческими приложениями.</p>
+                </div>
+
+                <div className="settings-subsection">
+                  <div className="settings-subhead"><Server size={17} /><div><strong>OpenSubsonic / Navidrome / Subsonic</strong><span>Полный доступ к своей библиотеке и воспроизведению оригинальных треков</span></div></div>
+                  <form className="source-connect-form" onSubmit={(event) => { void addOpenSubsonic(event); }}>
+                    <label className="settings-field"><span>Название</span><input value={openSubsonicName} onChange={(event) => setOpenSubsonicName(event.target.value)} placeholder="Мой Navidrome" /></label>
+                    <label className="settings-field"><span>Адрес сервера</span><input type="url" value={openSubsonicUrl} onChange={(event) => setOpenSubsonicUrl(event.target.value)} placeholder="https://music.example.com" /></label>
+                    <label className="settings-field"><span>API key</span><input type="password" autoComplete="off" value={openSubsonicKey} onChange={(event) => setOpenSubsonicKey(event.target.value)} placeholder="nds_..." /></label>
+                    <button className="primary-button" type="submit" disabled={openSubsonicBusy || !openSubsonicName.trim() || !openSubsonicUrl.trim() || !openSubsonicKey.trim()}>
+                      {openSubsonicBusy ? "Проверяем…" : "Проверить и подключить"}
+                    </button>
+                  </form>
+                  {openSubsonicMessage && <p className="settings-feedback">{openSubsonicMessage}</p>}
+                  <p className="settings-note">Поддерживается любой сервер с OpenSubsonic/Subsonic API, например Navidrome и Gonic. Создай отдельный API key на своём сервере. Адрес и название сохраняются на устройстве; ключ хранится только в памяти текущего запуска приложения. Сервер должен разрешать CORS-запросы от OpenMusic.</p>
+                  <div className="connected-source-list">
+                    {openSubsonicItems.map((source) => (
+                      <div className="connected-source" key={source.id}>
+                        <span className="source-status-dot" />
+                        <div><strong>{source.name}</strong><small>{source.baseUrl}</small></div>
+                        <button className="subtle-icon" onClick={() => deleteOpenSubsonic(source.id)} aria-label={"Удалить " + source.name}><Trash2 size={15} /></button>
+                      </div>
+                    ))}
+                    {!openSubsonicItems.length && <p className="settings-empty">Пока нет подключённых серверов.</p>}
+                  </div>
+                </div>
+              </section>
+
+              <section className="settings-panel">
+                <div className="settings-panel-title"><Link2 size={18} /><div><strong>Свои аудиоссылки</strong><span>Добавляй прямые ссылки на файлы или разрешённые stream URL</span></div></div>
+                <form className="source-connect-form custom-audio-form" onSubmit={addCustomAudio}>
+                  <label className="settings-field"><span>Название трека</span><input value={directTitle} onChange={(event) => setDirectTitle(event.target.value)} placeholder="Название" /></label>
+                  <label className="settings-field"><span>Исполнитель</span><input value={directArtist} onChange={(event) => setDirectArtist(event.target.value)} placeholder="Исполнитель" /></label>
+                  <label className="settings-field"><span>Прямая ссылка на аудио</span><input type="url" value={directUrl} onChange={(event) => setDirectUrl(event.target.value)} placeholder="https://example.com/track.mp3" /></label>
+                  <label className="settings-field"><span>Страница источника (необязательно)</span><input type="url" value={directSourcePage} onChange={(event) => setDirectSourcePage(event.target.value)} placeholder="https://example.com/track" /></label>
+                  <button className="primary-button" type="submit" disabled={!directTitle.trim() || !directArtist.trim() || !directUrl.trim()}>Добавить в каталог</button>
+                </form>
+                {directSourceMessage && <p className="settings-feedback">{directSourceMessage}</p>}
+                <div className="connected-source-list">
+                  {directAudioItems.map((source) => (
+                    <div className="connected-source" key={source.id}>
+                      <span className="source-status-dot ready" />
+                      <div><strong>{source.title}</strong><small>{source.artist} · {source.sourceUrl}</small></div>
+                      <button className="subtle-icon" onClick={() => deleteCustomAudio(source.id)} aria-label={"Удалить " + source.title}><Trash2 size={15} /></button>
+                    </div>
+                  ))}
+                  {!directAudioItems.length && <p className="settings-empty">Сюда можно добавить свои прямые аудиоссылки.</p>}
+                </div>
+              </section>
+
+              <section className="settings-panel">
+                <div className="settings-panel-title"><ShieldCheck size={18} /><div><strong>О приватности</strong><span>OpenMusic не загружает и не проксирует аудиофайлы</span></div></div>
+                <p className="settings-note">API ключи пользовательских серверов не записываются в постоянное хранилище. Они находятся в памяти текущей сессии и будут запрошены повторно после полного перезапуска. Ссылки и названия ваших источников сохраняются локально на этом устройстве.</p>
+              </section>
+            </>
+          )}
         </div>
       </main>
 
