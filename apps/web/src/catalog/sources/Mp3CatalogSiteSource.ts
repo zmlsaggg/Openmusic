@@ -15,10 +15,42 @@ type SiteConfig = {
 };
 
 const CONFIGS: SiteConfig[] = [
+  // User-provided catalogs
   { id: "mp3party", label: "MP3Party", host: "mp3party.net" },
   { id: "vipmuz-net", label: "VipMuz.net", host: "vipmuz.net" },
   { id: "vipmuzic", label: "VipMuzic.ru", host: "vipmuzic.ru" },
   { id: "muzsky", label: "MuzSky", host: "muzsky.net" },
+  // First-priority catalog batch
+  { id: "muzfrog", label: "Muzfrog", host: "muzfrog.com" },
+  { id: "muzbab", label: "Muzbab", host: "muzbab.net" },
+  { id: "mp3teka", label: "MP3teka", host: "mp3teka.com" },
+  { id: "soundtivo", label: "Soundtivo", host: "soundtivo.com" },
+  { id: "audset", label: "Audset", host: "audset.ru" },
+  { id: "tunemir", label: "TuneMir", host: "tunemir.com" },
+  { id: "hitmo", label: "Hitmo", host: "hitmo.club" },
+  { id: "muzfine", label: "MuzFine", host: "muzfine.net" },
+  { id: "zzz-fm", label: "zzz.FM", host: "zzz.fm" },
+  { id: "zunor", label: "Zunor", host: "zunor.net" },
+  // Additional catalog candidates
+  { id: "zvyki", label: "Zvyki", host: "zvyki.com" },
+  { id: "soundloud", label: "SoundLoud", host: "soundloud.net" },
+  { id: "muzpops", label: "MuzPops", host: "muzpops.net" },
+  { id: "muz-top", label: "MUZ-TOP", host: "muz-top.me" },
+  { id: "trekua", label: "TreKua", host: "trekua.com" },
+  { id: "muz-moscow", label: "MUZ.MOSCOW", host: "muz.moscow" },
+  { id: "minatrix", label: "Minatrix", host: "minatrix.fm" },
+  { id: "ezov", label: "EZOV", host: "ezov.net" },
+  { id: "muzreload", label: "MuzReload", host: "muzreload.com" },
+  // Independent, creator-uploaded and DJ libraries
+  { id: "rivrox", label: "Rivrox", host: "rivrox.com" },
+  { id: "mixfolder", label: "Mixfolder", host: "mixfolder.com" },
+  { id: "showbiza", label: "Showbiza", host: "showbiza.com" },
+  { id: "audiomack", label: "Audiomack", host: "audiomack.com" },
+  { id: "hearthis", label: "HearThis", host: "hearthis.at" },
+  { id: "mixcloud", label: "Mixcloud", host: "mixcloud.com" },
+  { id: "hasenchat", label: "HasenChat Music", host: "hasenchat.com" },
+  { id: "the-wave", label: "THE WAVE", host: "thewave-music.com" },
+  { id: "dogmazic", label: "Dogmazic", host: "dogmazic.net" },
 ];
 
 function hostMatches(url: string | undefined, host: string): boolean {
@@ -109,12 +141,29 @@ export class Mp3CatalogSiteSource implements IMetadataSource {
   async import(input: SourceImportInput, context: SourceImportContext): Promise<SourceImportResult> {
     if (context.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const url = input.sourceUrl ?? (input.kind === "url" ? input.value : "");
+    let html = input.value;
     if (input.kind === "url" && !input.value.trim().startsWith("<")) {
-      throw new Error(
-        this.label + ": браузер не может гарантированно читать HTML сайта из-за CORS. Открой страницу каталога, сохрани её как HTML и загрузи файл сюда; либо используй публичную страницу через внешний браузер.",
-      );
+      try {
+        const response = await fetch(input.value, {
+          method: "GET",
+          signal: context.signal,
+          credentials: "omit",
+          redirect: "follow",
+          headers: { Accept: "text/html" },
+        });
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const contentType = response.headers.get("content-type") ?? "";
+        if (contentType && !contentType.includes("text/html")) {
+          throw new Error("Источник вернул не HTML");
+        }
+        html = await response.text();
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : "CORS/сетевой отказ";
+        throw new Error(
+          this.label + ": не удалось прочитать публичную страницу (" + reason + "). Браузер не обходит CORS или антибот-защиту. Сохрани страницу как HTML и загрузи файл вместе с исходным URL.",
+        );
+      }
     }
-    const html = input.value;
     const structured = parseMusicHtml(html, url);
     const cards = parseSiteCards(html, url || "https://" + this.config.host, this.label);
     const map = new Map<string, ImportedTrack>();
@@ -135,7 +184,7 @@ export class Mp3CatalogSiteSource implements IMetadataSource {
       tracks,
       notes: [
         "Источник: " + this.label + ". Импортированы метаданные карточек, ссылки на страницы, обложки и опубликованные счётчики.",
-        "Скрытые/произвольные MP3-потоки не извлекаются. Оригинальные страницы открываются напрямую.",
+        "Поток воспроизводится через оригинальный плеер страницы, если сайт разрешает встраивание. Скрытые MP3 URL, обходы ограничений и копирование файлов не используются.",
       ],
     };
   }
