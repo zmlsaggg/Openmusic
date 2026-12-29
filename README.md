@@ -9,6 +9,7 @@ OpenMusic is a multi-source music discovery and playback client. It can play ful
 - Modern React/Vite client and Windows desktop app built with Tauri 2.
 - Full-track provider search: Audius, Jamendo and licensed Internet Archive audio.
 - Official YouTube search and embedded playback (requires your own YouTube Data API v3 key for general search).
+- SoundCloud public-track search through its official API, filtered to fully playable tracks, with playback in the official SoundCloud widget. Requires an application access token.
 - OpenSubsonic/Navidrome-compatible music server connections. Add multiple servers and search their personal libraries.
 - Add direct audio URLs that you own or are authorized to play.
 - Local profile, likes, history, playlists and recommendation preferences.
@@ -42,6 +43,7 @@ npm run build
 | Jamendo | Full stream with per-track Creative Commons attribution | Jamendo Client ID; free API use is non-commercial |
 | Internet Archive | Full audio file when the item explicitly identifies a CC/public-domain licence | No key |
 | YouTube | Official embedded full-length video/audio player; no stream extraction | YouTube Data API v3 key for general search; a couple of curated example releases are built in |
+| SoundCloud | Full playback through official SoundCloud widget for tracks marked playable | SoundCloud application OAuth access token; session-only |
 | OpenSubsonic / Navidrome | Direct full-track streaming from your own library | Server URL + API key; supports multiple server instances |
 | Your own audio URLs | Direct stream/file URL | Add title, artist and URL in Profile → Sources |
 
@@ -54,6 +56,12 @@ OpenMusic uses the official YouTube iframe player. Videos that the owner does no
 Two quick examples are available in the source settings:
 - Платина — Король
 - MORGENSHTERN, Элджей — Cadillac
+
+### SoundCloud
+
+Register an app in the [SoundCloud Developer portal](https://developers.soundcloud.com/), then supply an OAuth access token in **Profile → Sources**. The API token is kept only for the current session; SoundCloud access tokens expire and must be renewed/re-entered as needed.
+
+OpenMusic searches the official API with the `access=playable` filter. Preview-only and blocked tracks are omitted. Playback happens in the official SoundCloud widget with its controls, creator attribution and original-track link; OpenMusic does not extract the MP3/transcoding URL. SoundCloud may require an approved developer app and has rate limits.
 
 ### OpenSubsonic / Navidrome
 
