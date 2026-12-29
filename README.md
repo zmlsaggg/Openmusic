@@ -59,7 +59,7 @@ Two quick examples are available in the source settings:
 
 ### SoundCloud
 
-Register an app in the [SoundCloud Developer portal](https://developers.soundcloud.com/), then supply an OAuth access token in **Profile → Sources**. The API token is kept only for the current session; SoundCloud access tokens expire and must be renewed/re-entered as needed.
+Register an app in the [SoundCloud Developer portal](https://developers.soundcloud.com/), then supply an OAuth access token in **Profile → Sources**. SoundCloud currently documents an Artist Pro requirement for app registration. The token is kept only for the current session; access tokens expire after roughly an hour and must be renewed/re-entered as needed.
 
 OpenMusic searches the official API with the `access=playable` filter. Preview-only and blocked tracks are omitted. Playback happens in the official SoundCloud widget with its controls, creator attribution and original-track link; OpenMusic does not extract the MP3/transcoding URL. SoundCloud may require an approved developer app and has rate limits.
 
