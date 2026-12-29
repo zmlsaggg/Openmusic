@@ -702,10 +702,71 @@ export default function App() {
 
   function configureJamendo(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (setJamendoClientId(jamendoClientIdInput)) {
+    if (setJamendoClientId(jamendoSettingsInput)) {
       setJamendoConfigVersion((version) => version + 1);
-      setJamendoClientIdInput("");
+      setJamendoSettingsInput("");
     }
+  }
+
+  function configureYouTube(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (setYouTubeApiKey(youtubeKeyInput)) {
+      setYoutubeKeyConfigured(Boolean(youtubeKeyInput.trim()));
+      setYoutubeKeyInput("");
+      setJamendoConfigVersion((version) => version + 1);
+    }
+  }
+
+  async function addOpenSubsonic(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setOpenSubsonicBusy(true);
+    setOpenSubsonicMessage("Проверяем подключение...");
+    try {
+      await connectOpenSubsonicSource(openSubsonicName, openSubsonicUrl, openSubsonicKey);
+      setOpenSubsonicItems(getOpenSubsonicSources());
+      setOpenSubsonicName("");
+      setOpenSubsonicUrl("");
+      setOpenSubsonicKey("");
+      setOpenSubsonicMessage("Сервер подключён. Ключ действует до закрытия приложения.");
+      setJamendoConfigVersion((version) => version + 1);
+    } catch (error) {
+      setOpenSubsonicMessage(error instanceof Error ? error.message : "Не удалось подключить сервер");
+    } finally {
+      setOpenSubsonicBusy(false);
+    }
+  }
+
+  function deleteOpenSubsonic(sourceId: string) {
+    removeOpenSubsonicSource(sourceId);
+    setOpenSubsonicItems(getOpenSubsonicSources());
+    setJamendoConfigVersion((version) => version + 1);
+  }
+
+  function addCustomAudio(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    try {
+      addDirectAudioSource({
+        title: directTitle,
+        artist: directArtist,
+        url: directUrl,
+        sourceUrl: directSourcePage || directUrl,
+      });
+      setDirectAudioItems(getDirectAudioSources());
+      setDirectTitle("");
+      setDirectArtist("");
+      setDirectUrl("");
+      setDirectSourcePage("");
+      setDirectSourceMessage("Трек добавлен в личный каталог.");
+      setJamendoConfigVersion((version) => version + 1);
+    } catch (error) {
+      setDirectSourceMessage(error instanceof Error ? error.message : "Не удалось добавить трек");
+    }
+  }
+
+  function deleteCustomAudio(sourceId: string) {
+    removeDirectAudioSource(sourceId);
+    setDirectAudioItems(getDirectAudioSources());
+    setJamendoConfigVersion((version) => version + 1);
   }
 
   function togglePlayback() {
