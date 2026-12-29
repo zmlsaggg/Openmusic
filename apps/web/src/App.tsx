@@ -437,6 +437,40 @@ export default function App() {
   const currentPlaylist = playlists.find((playlist) => playlist.id === route.playlistId);
   const page: Page = route.page === "playlist" && !currentPlaylist ? "playlists" : route.page;
   const activePage = page === "playlist" ? "playlists" : page;
+
+  useEffect(() => {
+    if (page !== "search" || query.trim().length < 2) {
+      setProviderResults({ tracks: [], failures: [] });
+      setProviderSearchLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setProviderSearchLoading(true);
+      searchFullTrackSources(query, controller.signal)
+        .then((result) => setProviderResults(result))
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted) {
+            setProviderResults({
+              tracks: [],
+              failures: [{ providerId: "audius", message: error instanceof Error ? error.message : "Ошибка поиска" }],
+            });
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setProviderSearchLoading(false);
+        });
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, page, jamendoConfigVersion]);
+
+  useEffect(() => writeStorage("openmusic:provider-startup-ms", providerStartupMs), [providerStartupMs]);
+
   const likedTracks = tracks.filter((track) => likedIds.includes(track.id));
   const recentTracks = recentIds.map((id) => tracks.find((track) => track.id === id)).filter((track): track is Track => Boolean(track));
   const playlistTrackIds = playlists.flatMap((playlist) => playlist.trackIds);
