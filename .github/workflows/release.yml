@@ -40,6 +40,44 @@ jobs:
       - name: Install frontend dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/web/src-tauri -> apps/web/src-tauri/target"
+
+      - name: Resolve release version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag_name || github.ref_name }}"
+          $version = $tag -replace '^v', ''
+          if ($version -notmatch '^\\d+\\.\\d+\\.\\d+([+-][0-9A-Za-z.-]+)?
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_CONFIG: ${{ format('{{"version":"{0}"}}', steps.version.outputs.version) }}
+        with:
+          projectPath: apps/web
+          tagName: ${{ inputs.tag_name || (github.ref_type == 'tag' && github.ref_name) || 'v0.1.1' }}
+          releaseName: OpenMusic ${{ inputs.tag_name || (github.ref_type == 'tag' && github.ref_name) || 'v0.1.1' }}
+          releaseBody: |
+            ## OpenMusic Windows installer
+
+            Download the **NSIS setup executable** to install OpenMusic on Windows 10/11 (x64).
+
+            This is an early desktop preview. Catalogue data is currently demo data; live music providers and streaming playback are not connected yet.
+          releaseCommitish: ${{ github.sha }}
+          releaseDraft: false
+          prerelease: false
+          generateReleaseNotes: true
+          args: "--bundles nsis"
+          uploadUpdaterJson: false
+          releaseAssetNamePattern: "OpenMusic-[version]-[platform]-[arch][setup].[ext]"
+) {
+            throw "Invalid release tag: $tag"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
       - name: Build Windows installer and publish Release
         uses: tauri-apps/tauri-action@v1
         env:
