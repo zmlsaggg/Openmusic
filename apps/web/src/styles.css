@@ -594,12 +594,17 @@ a { color: inherit; }
   .library-grid { grid-template-columns: 1fr; gap: 7px; }
   .library-card { min-height: 72px; }
   .playlist-grid { grid-template-columns: 1fr; }
-  .player-bar { min-height: var(--player); padding: 8px 13px; grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
-  .player-cover { width: 43px; height: 43px; }
-  .player-track { gap: 8px; }
-  .player-track-copy strong { font-size: 9px; }
-  .player-like { width: 26px; }
-  .player-center { display: none; }
+  .player-bar { min-height: var(--player); padding: 8px 9px; grid-template-columns: minmax(0,1fr) minmax(84px,.72fr) auto; gap: 6px; }
+  .player-cover { width: 39px; height: 39px; }
+  .player-track { gap: 7px; }
+  .player-track-copy strong { font-size: 8px; }
+  .player-track-copy span { font-size: 7px; }
+  .player-like { display: none; }
+  .player-center { min-width: 0; max-width: none; display: grid; gap: 3px; }
+  .player-state { display: none; }
+  .player-controls { grid-template-columns: 24px minmax(0,1fr); gap: 4px; }
+  .player-time { display: none; }
+  .player-play { width: 24px; height: 24px; }
   .player-end { gap: 2px; }
   .player-end button { padding: 0 7px; font-size: 8px; }
   .player-end button:first-child { display: none; }
@@ -828,3 +833,6 @@ a { color: inherit; }
   .provider-track-actions .subtle-icon { width: 24px; }
   .player-controls { gap: 6px; grid-template-columns: 26px minmax(0,1fr) 36px; }
 }
+
+
+.app-shell > audio { display: none; }
