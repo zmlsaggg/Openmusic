@@ -51,7 +51,7 @@ import {
 } from "./providers";
 import { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
 import { PopularityEngine } from "./catalog/PopularityEngine";
-import type { ImportedCollection, ImportedTrack, ArtistPopularity, SourceImportInput } from "./catalog/types";
+import type { ImportedCollection, ImportedTrack, SourceImportInput } from "./catalog/types";
 
 type Variant = {
   id: string;
@@ -848,7 +848,8 @@ export default function App() {
   }
 
   async function handleImportFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0];
+    const inputElement = event.currentTarget;
+    const file = inputElement.files?.[0];
     if (!file) return;
     try {
       setImportValue(await file.text());
@@ -858,7 +859,7 @@ export default function App() {
     } catch {
       setImportFeedback("Не удалось прочитать выбранный файл.");
     }
-    event.currentTarget.value = "";
+    inputElement.value = "";
   }
 
   async function runCatalogImport(event: FormEvent<HTMLFormElement>) {
@@ -872,26 +873,50 @@ export default function App() {
     setImportFeedback("Читаю источник и проверяю доступность...");
     try {
       const htmlSource = ["universal-html", "mp3-archive-metadata", "artist-catalog-html"].includes(importFormat);
-      const isUrl = /^https?:\/\//i.test(importValue.trim());
-      const input: SourceImportInput = {
-        kind: htmlSource ? "html" : isUrl ? "url" : importFileName ? "file" : "text",
-        value: importValue,
-        fileName: importFileName || undefined,
-        sourceUrl: importSourceUrl.trim() || undefined,
-      };
+      const values = /^https?:\/\//i.test(importValue.trim()) && /\r?\n/.test(importValue.trim())
+        ? importValue.split(/\r?\n/).map((value) => value.trim()).filter(Boolean)
+        : [importValue.trim()];
+      if (htmlSource && values.some((value) => /^https?:\/\//i.test(value))) {
+        throw new Error("Браузер не может читать произвольные HTML-сайты без разрешения CORS. Сохрани страницу как HTML и загрузи файл; исходную ссылку добавь в поле URL страницы.");
+      }
+
       const context = {
         youtubeApiKey: getYouTubeApiKey() || undefined,
         yandexToken: yandexTokenInput.trim() || undefined,
       };
-      const collection = importFormat === "auto"
-        ? await catalogAggregatorRef.current.import(input, context)
-        : await catalogAggregatorRef.current.importFrom(importFormat, input, context);
+      const inputs: SourceImportInput[] = values.map((value) => {
+        const isUrl = /^https?:\/\//i.test(value);
+        return {
+          kind: htmlSource ? "html" : isUrl ? "url" : importFileName ? "file" : "text",
+          value,
+          fileName: importFileName || undefined,
+          sourceUrl: importSourceUrl.trim() || undefined,
+        };
+      });
+      const attempts = await Promise.allSettled(inputs.map((input) =>
+        importFormat === "auto"
+          ? catalogAggregatorRef.current.import(input, context)
+          : catalogAggregatorRef.current.importFrom(importFormat, input, context),
+      ));
+      const collections = attempts
+        .filter((result): result is PromiseFulfilledResult<ImportedCollection> => result.status === "fulfilled")
+        .map((result) => result.value);
+      const failures = attempts.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+      if (!collections.length) {
+        const first = failures[0]?.reason;
+        throw first instanceof Error ? first : new Error("Ни один источник не вернул треки.");
+      }
 
-      setImportedCollections((items) => [collection, ...items]);
+      setImportedCollections((items) => [...collections.reverse(), ...items]);
+      const trackCount = collections.reduce((sum, collection) => sum + collection.tracks.length, 0);
+      const activeCount = collections.reduce(
+        (sum, collection) => sum + collection.tracks.filter((track) => track.sources.some((source) => source.state === "active")).length,
+        0,
+      );
       setImportFeedback(
-        "Импортировано " + collection.tracks.length + " треков из " + collection.name +
-        ". " + collection.tracks.filter((track) => track.sources.some((source) => source.state === "active")).length +
-        " треков имеют активный источник.",
+        "Импортировано " + trackCount + " треков из " + collections.length + " источников. " +
+        activeCount + " треков имеют активный источник." +
+        (failures.length ? " Не удалось импортировать: " + failures.length + "." : ""),
       );
       setImportValue("");
       setImportFileName("");
