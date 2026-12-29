@@ -6,7 +6,8 @@ export type MusicSourceId =
   | "soundcloud"
   | "opensubsonic"
   | "custom-url"
-  | "catalog-site";
+  | "catalog-site"
+  | "free-to-use";
 
 export type FullTrackResult = {
   id: string;
@@ -74,6 +75,19 @@ type JamendoTrack = {
   musicinfo?: { tags?: { genres?: string[]; vartags?: string[] } };
 };
 
+type FreeToUseTrack = {
+  id?: string;
+  title?: string;
+  artists?: Array<[number, { id?: string; name?: string }]>;
+  duration?: number;
+  is_premium?: boolean;
+  genre?: string | null;
+  tags?: Array<[number, string]>;
+  categories?: Array<[number, { name?: string }]>;
+  thumbnails?: { sm?: string; md?: string; lg?: string; xl?: string };
+  files?: { mp3?: string };
+};
+
 type ArchiveSearchItem = {
   identifier?: string;
   title?: string;
@@ -117,6 +131,7 @@ type YouTubeVideoItem = {
 
 const AUDIUS_API = "https://api.audius.co/v1";
 const JAMENDO_API = "https://api.jamendo.com/v3.0";
+const FREE_TO_USE_API = "https://api.freetouse.com/v3";
 const ARCHIVE_API = "https://archive.org";
 const YOUTUBE_API = "https://www.googleapis.com/youtube/v3";
 const JAMENDO_STORAGE_KEY = "openmusic:jamendo-client-id";
@@ -451,6 +466,49 @@ async function searchJamendo(query: string, signal?: AbortSignal): Promise<FullT
   return (response.results ?? [])
     .map(normalizeJamendoTrack)
     .filter((track): track is FullTrackResult => Boolean(track));
+}
+
+async function searchFreeToUse(query: string, signal?: AbortSignal): Promise<FullTrackResult[]> {
+  const url = new URL(FREE_TO_USE_API + "/music/tracks/search");
+  url.searchParams.set("query", query);
+  url.searchParams.set("limit", "20");
+  url.searchParams.set("order", "views");
+  url.searchParams.set("sort", "desc");
+
+  const response = await readJson<{ data?: FreeToUseTrack[] }>(url.toString(), signal);
+  return (response.data ?? []).flatMap((track) => {
+    const id = track.id?.trim();
+    const title = track.title?.trim();
+    const artist = (track.artists ?? [])
+      .map((entry) => entry[1]?.name?.trim() ?? "")
+      .filter(Boolean)
+      .join(", ");
+    const streamUrl = safeHttpUrl(track.files?.mp3);
+    // The public API marks premium tracks explicitly; never expose them as a free result.
+    if (!id || !title || !artist || !streamUrl || track.is_premium === true) return [];
+
+    const tags = uniqueStrings([
+      track.genre ?? "",
+      ...(track.tags ?? []).map((entry) => entry[1]),
+      ...(track.categories ?? []).map((entry) => entry[1]?.name ?? ""),
+    ]);
+    return [{
+      id,
+      providerId: "free-to-use" as const,
+      providerName: "Free To Use · licensed catalog",
+      title,
+      artist,
+      durationMs: Math.max(0, Number(track.duration ?? 0)) * 1000,
+      artworkUrl: safeHttpUrl(track.thumbnails?.md ?? track.thumbnails?.lg ?? track.thumbnails?.sm),
+      sourceUrl: "https://freetouse.com/",
+      streamUrl,
+      playbackKind: "audio" as const,
+      licenseUrl: "https://freetouse.com/license",
+      licenseName: "Free To Use License",
+      tags,
+      fullTrack: true as const,
+    }];
+  });
 }
 
 function isAllowedArchiveLicense(value: string): boolean {
@@ -790,6 +848,13 @@ export function getMusicProviders(): ProviderHealth[] {
       detail: "Полные записи с явно указанной CC / public-domain лицензией",
     },
     {
+      id: "free-to-use",
+      name: "Free To Use",
+      configured: true,
+      state: "ready",
+      detail: "Официальный API · без ключа · бесплатные по условиям лицензии треки с прямым MP3",
+    },
+    {
       id: "custom-url",
       name: "Мои аудиоссылки",
       configured: directAudioSources.length > 0,
@@ -817,6 +882,7 @@ export async function searchFullTrackSources(
   }> = [
     { providerId: "audius", run: () => searchAudius(normalized, signal) },
     { providerId: "internet-archive", run: () => searchInternetArchive(normalized, signal) },
+    { providerId: "free-to-use", run: () => searchFreeToUse(normalized, signal) },
     { providerId: "custom-url", run: async () => searchDirectAudio(normalized) },
   ];
 
