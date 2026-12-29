@@ -442,9 +442,19 @@ export default function App() {
   const [profileName, setProfileName] = useState<string>(() => readStorage("openmusic:profile-name", "Гость"));
   const [youtubeKeyInput, setYoutubeKeyInput] = useState("");
   const [youtubeKeyConfigured, setYoutubeKeyConfigured] = useState(hasYouTubeApiKey());
-  const [soundCloudTokenInput, setSoundCloudTokenInput] = useState("");
-  const [soundCloudConfigured, setSoundCloudConfigured] = useState(hasSoundCloudAccessToken());
   const [soundCloudTrack, setSoundCloudTrack] = useState<FullTrackResult | null>(null);
+  const catalogAggregatorRef = useRef(new CatalogAggregatorService());
+  const popularityEngineRef = useRef(new PopularityEngine());
+  const [importedCollections, setImportedCollections] = useState<ImportedCollection[]>(() => readStorage("openmusic:imported-collections", []));
+  const [importedLocalPlays, setImportedLocalPlays] = useState<Record<string, number>>(() => readStorage("openmusic:imported-local-plays", {}));
+  const [importFormat, setImportFormat] = useState("auto");
+  const [importValue, setImportValue] = useState("");
+  const [importFileName, setImportFileName] = useState("");
+  const [importSourceUrl, setImportSourceUrl] = useState("");
+  const [yandexTokenInput, setYandexTokenInput] = useState("");
+  const [importBusy, setImportBusy] = useState(false);
+  const [importFeedback, setImportFeedback] = useState("");
+  const [resolvingImportedId, setResolvingImportedId] = useState("");
   const [openSubsonicName, setOpenSubsonicName] = useState("");
   const [openSubsonicUrl, setOpenSubsonicUrl] = useState("");
   const [openSubsonicKey, setOpenSubsonicKey] = useState("");
@@ -487,6 +497,40 @@ export default function App() {
   useEffect(() => writeStorage("openmusic:recent", recentIds), [recentIds]);
   useEffect(() => writeStorage("openmusic:playlists", playlists), [playlists]);
   useEffect(() => writeStorage("openmusic:profile-name", profileName.trim() || "Гость"), [profileName]);
+  useEffect(() => writeStorage("openmusic:imported-collections", importedCollections), [importedCollections]);
+  useEffect(() => writeStorage("openmusic:imported-local-plays", importedLocalPlays), [importedLocalPlays]);
+
+  const selectedArtistName = page === "artist" ? route.artistName ?? "" : "";
+  const importedCatalogTracks = useMemo(() => {
+    const merged = new Map<string, ImportedTrack>();
+    for (const collection of importedCollections) {
+      for (const track of collection.tracks) {
+        const key = track.artist.trim().toLocaleLowerCase() + "::" + track.title.trim().toLocaleLowerCase();
+        const existing = merged.get(key);
+        if (!existing) {
+          merged.set(key, track);
+        } else {
+          const sources = [...existing.sources];
+          for (const source of track.sources) {
+            if (!sources.some((item) => item.id === source.id && item.platform === source.platform)) sources.push(source);
+          }
+          merged.set(key, { ...existing, sources });
+        }
+      }
+    }
+    return [...merged.values()];
+  }, [importedCollections]);
+  const rankedImportedTracks = useMemo(
+    () => popularityEngineRef.current.rank(importedCatalogTracks, importedLocalPlays),
+    [importedCatalogTracks, importedLocalPlays],
+  );
+  const importedArtists = useMemo(
+    () => popularityEngineRef.current.artists(importedCatalogTracks, importedLocalPlays),
+    [importedCatalogTracks, importedLocalPlays],
+  );
+  const selectedImportedArtist = importedArtists.find(
+    (artist) => artist.name.toLocaleLowerCase() === selectedArtistName.toLocaleLowerCase(),
+  );
 
   const selectedTrack = tracks.find((track) => track.id === selectedTrackId) ?? tracks[0];
   const selectedVariant = selectedTrack.variants.find((variant) => variant.id === selectedVariantId) ?? selectedTrack.variants[0];
