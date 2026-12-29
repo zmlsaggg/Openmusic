@@ -64,7 +64,7 @@ function hostMatches(url: string | undefined, host: string): boolean {
 }
 
 function textOf(root: ParentNode, selectors: string): string {
-  return root.querySelector(selectors)?.textContent?.replace(/\\s+/g, " ").trim() ?? "";
+  return root.querySelector(selectors)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
 }
 
 function parseSiteCards(html: string, sourceUrl: string, platformLabel: string): ImportedTrack[] {
@@ -133,7 +133,7 @@ export class Mp3CatalogSiteSource implements IMetadataSource {
 
   canHandle(input: SourceImportInput): boolean {
     const candidate = input.sourceUrl ?? (input.kind === "url" ? input.value : undefined);
-    const isHtml = input.kind === "html" || (input.kind === "file" && /\\.html?$/i.test(input.fileName ?? ""));
+    const isHtml = input.kind === "html" || (input.kind === "file" && /\.html?$/i.test(input.fileName ?? ""));
     return hostMatches(candidate, this.config.host) ||
       (isHtml && hostMatches(input.fileName, this.config.host));
   }
@@ -178,7 +178,7 @@ export class Mp3CatalogSiteSource implements IMetadataSource {
       throw new Error(this.label + ": не удалось распознать карточки. Нужен сохранённый HTML каталога с названиями и исполнителями.");
     }
     return {
-      name: input.fileName?.replace(/\\.html?$/i, "") || this.label + " catalog",
+      name: input.fileName?.replace(/\.html?$/i, "") || this.label + " catalog",
       platform: "mp3-archive",
       sourceUrl: url || undefined,
       tracks,
