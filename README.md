@@ -2,96 +2,109 @@
 
 **One search. Many versions. Multiple sources.**
 
-OpenMusic is a music discovery and playback client. Search the local demo catalogue and supported external catalogs, compare available recordings, and play full-length streams directly from their providers.
+OpenMusic is a multi-source music discovery and playback client. It can play full-length tracks from supported provider APIs, official embedded players, your own music servers and direct stream URLs you add yourself.
 
-## Current status
+## Current capabilities
 
-- The React/Vite client and Tauri 2 Windows desktop shell are implemented.
-- Live full-track search is connected to Audius and Internet Archive.
-- Jamendo can be enabled with a personal API Client ID.
-- Local demo tracks, likes, history, recommendations and playlists remain available.
-- OpenMusic does not host, proxy, mirror, download or cache provider audio.
+- Modern React/Vite client and Windows desktop app built with Tauri 2.
+- Full-track provider search: Audius, Jamendo and licensed Internet Archive audio.
+- Official YouTube search and embedded playback (requires your own YouTube Data API v3 key for general search).
+- OpenSubsonic/Navidrome-compatible music server connections. Add multiple servers and search their personal libraries.
+- Add direct audio URLs that you own or are authorized to play.
+- Local profile, likes, history, playlists and recommendation preferences.
+- Demo catalogue cards search live providers when selected; they are not fake playable audio files.
+- Source selection and fallback are based on matching recordings and actual playback errors.
+- OpenMusic never downloads, proxies or mirrors third-party audio.
 
 ## Start locally
 
 Use Node.js 22 or newer:
 
-\`\`\`bash
+~~~bash
 git clone https://github.com/zmlsaggg/Openmusic.git
 cd Openmusic
 npm install
 npm run dev
-\`\`\`
+~~~
 
 Build and type-check:
 
-\`\`\`bash
+~~~bash
 npm run typecheck
 npm run build
-\`\`\`
+~~~
 
-## Music sources
+## Sources
 
-| Source | Full-length playback | Setup |
+| Source | Playback | Setup |
 | --- | --- | --- |
-| Audius | Yes, for tracks marked streamable by the official API | Works without a key for read-only search |
-| Internet Archive | Yes, only for files attached to items with an explicit Creative Commons or public-domain licence | No key |
-| Jamendo | Yes, using the official audio stream field and the track's licence metadata | Add a Jamendo API Client ID in Search → Sources, or set VITE_JAMENDO_CLIENT_ID |
+| Audius | Full stream when the official API marks a track streamable | Available without a key for read-only search |
+| Jamendo | Full stream with per-track Creative Commons attribution | Jamendo Client ID; free API use is non-commercial |
+| Internet Archive | Full audio file when the item explicitly identifies a CC/public-domain licence | No key |
+| YouTube | Official embedded full-length video/audio player; no stream extraction | YouTube Data API v3 key for general search; a couple of curated example releases are built in |
+| OpenSubsonic / Navidrome | Direct full-track streaming from your own library | Server URL + API key; supports multiple server instances |
+| Your own audio URLs | Direct stream/file URL | Add title, artist and URL in Profile → Sources |
 
-Jamendo's API terms currently limit free API use to non-commercial applications. Contact Jamendo for a commercial licence before monetising OpenMusic. Jamendo content is used according to each track's Creative Commons licence; the app does not offer downloads or offline caching.
+### YouTube
 
-Create apps/web/.env.local when you prefer build-time configuration:
+Enable YouTube Data API v3 in your Google Cloud project, create an API key and restrict it to that API and the domains where OpenMusic runs. Paste the key in **Profile → Sources**. The key stays in the current app session.
 
-\`\`\`dotenv
-VITE_JAMENDO_CLIENT_ID=your_client_id
-\`\`\`
+OpenMusic uses the official YouTube iframe player. Videos that the owner does not allow to be embedded may fail to play; in that case use the visible source link to open the original video on YouTube.
 
-The Client ID can also be entered directly in the in-app source panel and is stored locally on that device.
+Two quick examples are available in the source settings:
+- Платина — Король
+- MORGENSHTERN, Элджей — Cadillac
 
-### Source fallback
+### OpenSubsonic / Navidrome
 
-Search requests run against the enabled sources in parallel. When two providers return the same recording, OpenMusic keeps the equivalent full-track variants together. If a selected stream fails to start or does not reach playback within 12 seconds, the player tries the matching track from another provider. A later stream error also triggers a fallback when an equivalent result is available.
+Add one or more music servers under **Profile → Sources**. Enter its base URL and an API key created on that server. OpenMusic checks the connection using the Subsonic API, then uses search3 for catalogue search and stream for playback. The server must allow browser CORS from the OpenMusic origin.
 
-Startup time is learned from real playback starts for providers where this measurement is permitted. There are no synthetic ping loops. Audius's API terms prohibit using its API to monitor service availability or performance, so OpenMusic does not run Audius health probes or build a latency score for Audius. Actual playback errors still trigger fallback.
+Server addresses and display names are saved locally. API keys remain in memory/session storage and must be entered again after a complete app restart. Use a dedicated, least-privilege API key that can be revoked.
 
-Fallback only happens between confidently matched recordings (title, artist and duration); it never silently substitutes a different song.
+This adapter targets servers that support the OpenSubsonic API-key authentication extension, including Navidrome. Legacy Subsonic servers without API-key support are not guaranteed to connect.
 
-### Sources not integrated
+### Direct audio URLs
 
-Zaycev.Net is not accessed through reverse-engineered mobile-app endpoints or scraped pages. Its published site rules restrict automated extraction when the site does not explicitly provide that access method. A documented integration agreement/API would be needed before adding it as an in-app provider.
+You can add a direct HTTP(S) stream or audio-file URL to your personal catalogue. Add only content you own or are authorized to access. These sources are stored on the device and are not uploaded to OpenMusic.
 
-SoundCloud and other services can be added through the provider adapter interface when their official API access and full-track playback permissions are available for this application.
+### Sources we do not scrape
+
+Search-engine results are not a licence to reuse the audio files they point to. OpenMusic does not scrape Zaycev.Net or random MP3 download pages, reverse-engineer hidden app endpoints, extract private tokens or bypass DRM/subscriptions. A provider can be integrated when it offers a documented API, an explicit agreement or a user-owned server interface that permits playback.
+
+## Playback and fallback
+
+Search runs across enabled providers in parallel. When an audio stream fails to start or does not reach playback within 12 seconds, OpenMusic tries an equivalent recording from another enabled source, matched by title, artist and duration. It does not silently substitute a different song.
+
+Startup timing is learned from real play attempts only where provider terms allow it. Audius does not receive synthetic latency probes because its API terms prohibit availability/performance monitoring.
+
+YouTube videos use YouTube's own player and controls. The browser audio fallback router does not attempt to extract YouTube's media stream.
+
+## Profile and privacy
+
+The profile name, library, likes, history and playlists are local to the current device. There is no OpenMusic account backend or cloud sync yet. API keys for user-owned servers are not persisted to disk; Jamendo Client ID and metadata-only settings are stored locally as needed for the API.
 
 ## Recommendations
 
-The local recommendation engine considers likes, recent selections, playlist additions, genre and mood metadata, and explicit "not for me" feedback. It operates on the available catalogue; it is not a server-side machine-learning model.
+The local recommendation engine uses likes, recent selections, playlist additions, genres/moods and negative feedback. It runs over the catalogue currently available to the client; it is not a cloud-trained ML model.
 
 ## Windows desktop app
 
 OpenMusic uses Tauri 2 and the system WebView2 runtime. Windows builds are distributed as an NSIS setup EXE (current-user installation).
 
-**[Download OpenMusic for Windows — v0.1.2](https://github.com/zmlsaggg/Openmusic/releases/download/v0.1.2/OpenMusic-0.1.2-windows-x64-setup.exe)**
-
-Run the desktop app locally:
-
-\`\`\`bash
-npm install
-npm run desktop:dev
-\`\`\`
+**[Download OpenMusic for Windows — v0.1.3](https://github.com/zmlsaggg/Openmusic/releases/download/v0.1.3/OpenMusic-0.1.3-windows-x64-setup.exe)**
 
 Build locally on Windows:
 
-\`\`\`bash
+~~~bash
+npm install
 npm run desktop:build
-\`\`\`
-
-The installer is produced under apps/web/src-tauri/target/release/bundle/nsis/.
+~~~
 
 ## Releases
 
-GitHub Actions builds the Windows installer when a version tag such as v0.1.2 is pushed, when a publish/** release branch is pushed, or when the Release workflow is started manually. Ordinary pushes to main do not trigger the release workflow.
+GitHub Actions builds the Windows installer when a version tag such as v0.1.3 is pushed, when a publish/** release branch is pushed, or when the Release workflow is started manually. Ordinary pushes to main do not trigger the release workflow.
 
-## Architecture and policy
+## Architecture and provider rules
 
 - [Architecture](docs/architecture.md)
 - [Provider and content policy](docs/provider-policy.md)

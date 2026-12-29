@@ -29,6 +29,7 @@ import {
 import { getTasteTags, recommendTracks } from "./recommendations";
 import {
   formatDuration,
+  findBestTrackMatchForQuery,
   getEquivalentFullTrackCandidates,
   getMusicProviders,
   searchFullTrackSources,
@@ -489,7 +490,7 @@ export default function App() {
           setProviderResults(result);
           if (autoPlayQueryRef.current === query.trim()) {
             autoPlayQueryRef.current = null;
-            const candidate = result.tracks.find((track) => track.playbackKind !== "youtube") ?? result.tracks[0];
+            const candidate = findBestTrackMatchForQuery(query, result.tracks);
             if (candidate) {
               void playFullTrack(candidate, result.tracks);
             } else {
@@ -677,7 +678,7 @@ export default function App() {
     if (query.trim() === term) {
       void searchFullTrackSources(term).then((result) => {
         setProviderResults(result);
-        const candidate = result.tracks.find((item) => item.playbackKind !== "youtube") ?? result.tracks[0];
+        const candidate = findBestTrackMatchForQuery(term, result.tracks);
         if (candidate) {
           void playFullTrack(candidate, result.tracks);
         } else {

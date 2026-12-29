@@ -1,6 +1,6 @@
 # Provider and content policy
 
-OpenMusic is a discovery and playback client, not an audio mirror. It resolves streams through documented provider APIs and plays them directly from their source.
+OpenMusic is a discovery and playback client, not an audio mirror. It resolves streams through documented provider APIs, user-owned server APIs and user-supplied direct media URLs.
 
 ## Before adding a provider
 
@@ -19,31 +19,55 @@ Record:
 
 ### Audius
 
-- Uses the official Audius read API and the documented track stream endpoint.
+- Uses the official Audius read API and documented track stream endpoint.
 - Only offers tracks marked streamable by the API.
 - Keeps the Audius permalink and creator attribution with each result.
 - Does not scrape pages or run synthetic availability/latency probes. Audius API Terms prohibit using the API to monitor service availability/performance or for benchmarking.
 
 ### Jamendo
 
-- Uses the official v3 API and the full-track audio URL, not the download URL.
+- Uses the official v3 API and full-track audio URL, not the download URL.
 - Retains the per-track Creative Commons licence link and attribution.
 - Requires a valid application Client ID.
-- Jamendo's published API terms currently allow free API use for non-commercial applications. Commercial use requires a separate agreement.
-- Does not cache audio or provide offline access. It uses only the source's streaming URL and honours the per-track licence.
+- Jamendo's published API terms allow free API use for non-commercial applications. Commercial use requires a separate agreement.
+- Does not cache audio or provide offline access.
 
 ### Internet Archive
 
-- Searches metadata and then inspects item file metadata.
+- Searches metadata and inspects item file metadata.
 - Plays only audio files belonging to an item with an explicit Creative Commons or public-domain licence URL.
 - Keeps the Archive item page and licence URL visible.
-- Does not assume that every Internet Archive audio item is music or freely reusable.
+- Does not assume that every Archive audio item is music or freely reusable.
+
+### YouTube
+
+- Search uses the official YouTube Data API v3.
+- Playback uses the official YouTube embedded player, not extracted media URLs.
+- A video is included in general results only when the API reports it as embeddable.
+- Some videos may be region-restricted, removed or blocked from embedding. The original YouTube link remains available.
+- API keys are supplied by the user and restricted to the YouTube Data API and the app's origins.
+
+### OpenSubsonic / Navidrome
+
+- Uses the documented ping, search3, stream and getCoverArt endpoints.
+- Connects only to server URLs and API keys explicitly supplied by the user.
+- Uses API-key authentication where supported by the server.
+- Keeps server names/URLs on the device; API keys remain in session memory and must be re-entered after a full restart.
+- Streams audio directly from the user-connected server. The server must permit the app's CORS origin.
+- The user is responsible for the content and permissions of their own music library.
+
+### User-supplied direct audio URLs
+
+- Accepts HTTP(S) URLs supplied by the user.
+- Does not crawl a domain, enumerate files, or discover hidden paths.
+- The user must own the media or be authorized to access/play it.
+- The URL is stored locally and streamed directly by the browser.
 
 ## Sources not enabled
 
-Zaycev.Net's published site rules restrict automated methods for obtaining/copying site content unless the method is specifically provided by the site. OpenMusic therefore does not use reverse-engineered app endpoints, scrape its pages, reuse extracted tokens or download its content. Add it only after a documented API or integration agreement is available.
+Zaycev.Net and random MP3 download pages are not scraped or reverse-engineered. Search-engine indexing does not grant rights to copy or distribute the files behind search results. Add a third-party service only after its documented API or an explicit agreement provides a permitted route to full-track playback.
 
-SoundCloud and other services require a documented API flow and confirmed full-track permissions before they can be enabled. A 30-second preview is never represented as a full track.
+SoundCloud and other platforms require a documented API flow and confirmed full-track permissions. A 30-second preview is never represented as a full track.
 
 ## Never
 
@@ -56,11 +80,12 @@ SoundCloud and other services require a documented API flow and confirmed full-t
 
 ## Playback routing
 
-- Search each configured provider through its official API.
+- Search each configured provider through its official API or user-owned server.
 - Match fallback candidates by normalized title, artist and a conservative duration tolerance.
-- Attempt the selected source first, then equivalent variants from other enabled sources.
+- Attempt the selected audio source first, then equivalent variants from other enabled audio providers.
 - Switch on a real stream error or a 12-second startup timeout.
 - Learn startup timing only from real playback attempts and only where provider terms permit it. No synthetic ping traffic.
+- Use YouTube's own embedded player for YouTube videos; do not extract the stream or disguise video playback as a direct audio source.
 - Never switch to a merely similar but unverified recording.
 
 ## Catalogue records
