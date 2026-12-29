@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   AudioLines,
-  Check,
   ChevronDown,
   Clock3,
   Disc3,
@@ -171,7 +170,7 @@ type NavigationItemProps = {
 
 function NavigationItem({ href, label, icon: Icon, active }: NavigationItemProps) {
   return (
-    <a className={"nav-item" + (active ? " active" : "")} href={href} aria-current={active ? "page" : undefined}>
+    <a className={"nav-item" + (active ? " active" : "")} href={href} aria-label={label} aria-current={active ? "page" : undefined}>
       <Icon size={17} />
       <span>{label}</span>
     </a>
@@ -322,7 +321,7 @@ function TrackList({
   if (items.length === 0) {
     return (
       <div className="empty-state">
-        <Music2Icon />
+        <Disc3 size={24} />
         <strong>{emptyTitle}</strong>
         <span>{emptyText}</span>
       </div>
@@ -349,9 +348,6 @@ function TrackList({
   );
 }
 
-function Music2Icon() {
-  return <Disc3 size={24} />;
-}
 
 export default function App() {
   const [route, setRoute] = useState<Route>(() => readRoute());
@@ -748,7 +744,7 @@ export default function App() {
           <NavigationItem
             key={item.page}
             href={item.href}
-            label={item.label}
+            label={item.page === "library" ? "Library" : item.page === "liked" ? "Liked" : item.page === "history" ? "History" : item.label}
             icon={item.icon}
             active={activeCollection === item.page}
           />
