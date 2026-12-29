@@ -1460,7 +1460,7 @@ export default function App() {
               max={Math.max(1, playbackDuration)}
               step={0.1}
               value={Math.min(playbackTime, playbackDuration || 0)}
-              disabled={!currentFullTrack || !Number.isFinite(playbackDuration) || playbackDuration <= 0}
+              disabled={!currentFullTrack || (currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio") || !Number.isFinite(playbackDuration) || playbackDuration <= 0}
               onChange={(event) => {
                 const nextTime = Number(event.target.value);
                 if (audioRef.current) audioRef.current.currentTime = nextTime;
