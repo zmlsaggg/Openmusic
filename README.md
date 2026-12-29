@@ -42,7 +42,7 @@ A single public video can be imported by URL through YouTube oEmbed without an A
 
 ## Full-track search and playback
 
-- Free To Use is queried through its public API. OpenMusic filters out premium tracks and uses the API's direct MP3 file field only for tracks offered under the Free To Use licence. The result links back to Free To Use for attribution. Check its current licence terms before redistribution or commercial use.
+- Free To Use is **not enabled as a player source**: its free licence is limited to user-generated content and excludes use inside a digital product. It can be reconsidered only if OpenMusic obtains a compatible licence.
 - Audius streams through its official API, and Internet Archive results require an explicit Creative Commons/public-domain licence.
 - YouTube and SoundCloud playback stays in their official embedded players.
 - OpenSubsonic/Navidrome provides full-track playback from a library the listener controls.
