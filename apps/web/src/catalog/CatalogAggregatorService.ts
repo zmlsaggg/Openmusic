@@ -51,6 +51,12 @@ export class CatalogAggregatorService {
   async import(input: SourceImportInput, context: SourceImportContext = {}): Promise<ImportedCollection> {
     const source = this.sources.find((candidate) => candidate.canHandle(input));
     if (!source) throw new Error("Не нашёл адаптер для этого файла или ссылки.");
+    return this.importFrom(source.id, input, context);
+  }
+
+  async importFrom(sourceId: string, input: SourceImportInput, context: SourceImportContext = {}): Promise<ImportedCollection> {
+    const source = this.sources.find((candidate) => candidate.id === sourceId);
+    if (!source) throw new Error("Неизвестный тип источника: " + sourceId);
 
     try {
       const result = await source.import(input, context);
