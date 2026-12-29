@@ -400,6 +400,19 @@ export default function App() {
   const [queueOpen, setQueueOpen] = useState(false);
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
   const [playlistName, setPlaylistName] = useState("");
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [providerResults, setProviderResults] = useState<ProviderSearchResult>({ tracks: [], failures: [] });
+  const [providerSearchLoading, setProviderSearchLoading] = useState(false);
+  const [jamendoClientIdInput, setJamendoClientIdInput] = useState("");
+  const [jamendoConfigVersion, setJamendoConfigVersion] = useState(0);
+  const [currentFullTrack, setCurrentFullTrack] = useState<FullTrackResult | null>(null);
+  const [streamStatus, setStreamStatus] = useState<"idle" | "connecting" | "playing" | "paused" | "error">("idle");
+  const [streamMessage, setStreamMessage] = useState("");
+  const [playbackTime, setPlaybackTime] = useState(0);
+  const [playbackDuration, setPlaybackDuration] = useState(0);
+  const [providerStartupMs, setProviderStartupMs] = useState<Record<string, number>>(
+    () => readStorage("openmusic:provider-startup-ms", {}),
+  );
 
   useEffect(() => {
     const syncRoute = () => setRoute(readRoute());
