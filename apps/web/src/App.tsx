@@ -624,6 +624,8 @@ export default function App() {
     playlists: "Плейлисты",
     playlist: "Плейлист",
     settings: "Профиль и источники",
+    imports: "Перенос музыки",
+    artist: selectedArtistName,
   }[page]);
 
   function recordProviderStartup(providerId: string, elapsedMs: number) {
