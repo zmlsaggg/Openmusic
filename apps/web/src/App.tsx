@@ -36,6 +36,8 @@ import {
   setJamendoClientId,
   setYouTubeApiKey,
   hasYouTubeApiKey,
+  setSoundCloudAccessToken,
+  hasSoundCloudAccessToken,
   getOpenSubsonicSources,
   connectOpenSubsonicSource,
   removeOpenSubsonicSource,
@@ -393,7 +395,7 @@ function ProviderTrackRow({ track, active, onPlay, onAdd }: ProviderTrackRowProp
           {track.licenseName ? " · " + track.licenseName : ""}
         </small>
       </div>
-      <span className="full-track-pill">{track.playbackKind === "youtube" ? "VIDEO" : "FULL"}</span>
+      <span className="full-track-pill">{track.playbackKind === "youtube" ? "VIDEO" : track.playbackKind === "soundcloud" ? "SC" : "FULL"}</span>
       <span className="provider-track-duration">{formatDuration(track.durationMs)}</span>
       <div className="provider-track-actions">
         <button className="subtle-icon" onClick={() => onPlay(track)} aria-label="Слушать"><Play size={15} fill="currentColor" /></button>
@@ -426,6 +428,9 @@ export default function App() {
   const [profileName, setProfileName] = useState<string>(() => readStorage("openmusic:profile-name", "Гость"));
   const [youtubeKeyInput, setYoutubeKeyInput] = useState("");
   const [youtubeKeyConfigured, setYoutubeKeyConfigured] = useState(hasYouTubeApiKey());
+  const [soundCloudTokenInput, setSoundCloudTokenInput] = useState("");
+  const [soundCloudConfigured, setSoundCloudConfigured] = useState(hasSoundCloudAccessToken());
+  const [soundCloudTrack, setSoundCloudTrack] = useState<FullTrackResult | null>(null);
   const [openSubsonicName, setOpenSubsonicName] = useState("");
   const [openSubsonicUrl, setOpenSubsonicUrl] = useState("");
   const [openSubsonicKey, setOpenSubsonicKey] = useState("");
@@ -579,6 +584,7 @@ export default function App() {
   ) {
     if (track.playbackKind === "youtube" && track.youtubeVideoId) {
       audioRef.current?.pause();
+      setSoundCloudTrack(null);
       setCurrentFullTrack(track);
       setYoutubeTrack(track);
       setPlaybackTime(0);
@@ -588,7 +594,20 @@ export default function App() {
       return;
     }
 
+    if (track.playbackKind === "soundcloud") {
+      audioRef.current?.pause();
+      setYoutubeTrack(null);
+      setSoundCloudTrack(track);
+      setCurrentFullTrack(track);
+      setPlaybackTime(0);
+      setPlaybackDuration(track.durationMs / 1000);
+      setStreamStatus("playing");
+      setStreamMessage("Официальный SoundCloud-плеер · full track");
+      return;
+    }
+
     setYoutubeTrack(null);
+    setSoundCloudTrack(null);
     const candidates = getEquivalentFullTrackCandidates(track, availableResults)
       .filter((candidate) => !excludedProviders.includes(candidate.providerId));
     const fallbacks = candidates.slice(1).sort((first, second) => {
@@ -666,6 +685,7 @@ export default function App() {
   }
 
   function selectDemoTrack(track: Track) {
+    audioRef.current?.pause();
     const term = track.artist + " " + track.title;
     setSelectedTrackId(track.id);
     setSelectedVariantId(track.variants[0].id);
@@ -713,6 +733,15 @@ export default function App() {
     if (setYouTubeApiKey(youtubeKeyInput)) {
       setYoutubeKeyConfigured(Boolean(youtubeKeyInput.trim()));
       setYoutubeKeyInput("");
+      setJamendoConfigVersion((version) => version + 1);
+    }
+  }
+
+  function configureSoundCloud(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (setSoundCloudAccessToken(soundCloudTokenInput)) {
+      setSoundCloudConfigured(Boolean(soundCloudTokenInput.trim()));
+      setSoundCloudTokenInput("");
       setJamendoConfigVersion((version) => version + 1);
     }
   }
@@ -1351,7 +1380,7 @@ export default function App() {
         }}
         onEnded={() => setStreamStatus("paused")}
         onError={() => {
-          if (streamStatus !== "playing" || !currentFullTrack || currentFullTrack.playbackKind === "youtube") return;
+          if (streamStatus !== "playing" || !currentFullTrack || (currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio")) return;
           const failedProvider = currentFullTrack.providerId;
           const fallback = getEquivalentFullTrackCandidates(currentFullTrack, providerResults.tracks)
             .find((candidate) => candidate.providerId !== failedProvider);
@@ -1388,7 +1417,7 @@ export default function App() {
             {currentFullTrack ? (streamMessage || currentFullTrack.providerName) : (streamStatus === "error" ? streamMessage : "Нажми на трек — ищем полную версию в источниках")}
           </div>
           <div className="player-controls">
-            <button className="player-play" onClick={togglePlayback} disabled={!currentFullTrack || currentFullTrack.playbackKind === "youtube" || streamStatus === "connecting"} aria-label={streamStatus === "playing" ? "Пауза" : "Воспроизвести"}>
+            <button className="player-play" onClick={togglePlayback} disabled={!currentFullTrack || (currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio") || streamStatus === "connecting"} aria-label={streamStatus === "playing" ? "Пауза" : "Воспроизвести"}>
               {streamStatus === "playing" ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
             </button>
             <input
