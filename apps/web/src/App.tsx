@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   AudioLines,
   Check,
@@ -434,7 +434,7 @@ export default function App() {
     setQueue((items) => [...items, { trackId: track.id, variantId: variant.id }]);
   }
 
-  function createPlaylist(event: React.FormEvent<HTMLFormElement>) {
+  function createPlaylist(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const name = playlistName.trim();
     if (!name) return;
