@@ -197,7 +197,7 @@ const moodFilters = [
 ];
 
 function readRoute(): Route {
-  const parts = window.location.hash.replace(/^#\\/?/, "").split("/");
+  const parts = window.location.hash.replace("#/", "").replace("#", "").split("/");
   const page = parts[0] as Page;
 
   if (page === "playlist" && parts[1]) {
