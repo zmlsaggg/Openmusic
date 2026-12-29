@@ -127,7 +127,7 @@ export class UniversalHtmlSource implements IMetadataSource {
 
   async import(input: SourceImportInput, context: SourceImportContext): Promise<SourceImportResult> {
     if (context.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    const tracks = parseMusicHtml(input.value);
+    const tracks = parseMusicHtml(input.value, input.sourceUrl);
     if (!tracks.length) {
       throw new Error("Не нашёл MusicRecording, OpenGraph title/artist или schema.org разметку в HTML.");
     }
