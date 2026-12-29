@@ -17,6 +17,7 @@ import { YouTubePlaylistSource } from "./sources/YouTubePlaylistSource";
 import { UniversalHtmlSource } from "./sources/UniversalHtmlSource";
 import { Mp3ArchiveSource } from "./sources/Mp3ArchiveSource";
 import { AudioComMdundoSource } from "./sources/AudioComMdundoSource";
+import { mp3CatalogSources } from "./sources/Mp3CatalogSiteSource";
 
 export class CatalogAggregatorService {
   private readonly sources: IMetadataSource[];
@@ -29,6 +30,7 @@ export class CatalogAggregatorService {
       new YandexPlaylistSource(),
       new SoundCloudEmbedSource(),
       new YouTubePlaylistSource(),
+      ...mp3CatalogSources,
       new Mp3ArchiveSource(),
       new AudioComMdundoSource(),
       new UniversalHtmlSource(),
