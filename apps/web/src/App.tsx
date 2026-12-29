@@ -421,7 +421,6 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [providerResults, setProviderResults] = useState<ProviderSearchResult>({ tracks: [], failures: [] });
   const [providerSearchLoading, setProviderSearchLoading] = useState(false);
-  const [jamendoClientIdInput, setJamendoClientIdInput] = useState("");
   const [jamendoConfigVersion, setJamendoConfigVersion] = useState(0);
   const [profileName, setProfileName] = useState<string>(() => readStorage("openmusic:profile-name", "Гость"));
   const [youtubeKeyInput, setYoutubeKeyInput] = useState("");
@@ -1088,10 +1087,10 @@ export default function App() {
                 <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Что будем искать?" autoFocus />
                 {query && <button onClick={() => setQuery("")} aria-label="Очистить"><X size={17} /></button>}
               </label>
-              {!query && <div className="search-hints"><span>Популярное:</span>{["trip-hop", "darkwave", "synthwave", "indie"].map((tag) => <button key={tag} onClick={() => setQuery(tag)}>{tag}</button>)}</div>}
+              {!query && <div className="search-hints"><span>Примеры:</span>{["Платина Король", "MORGENSHTERN Cadillac", "trip-hop", "darkwave"].map((tag) => <button key={tag} onClick={() => setQuery(tag)}>{tag}</button>)}</div>}
 
               <section className="home-section search-local-section">
-                <SectionHeading title="Каталог OpenMusic" />
+                <SectionHeading title="Демо-подборка" action="Нажми на трек — найдём полную версию" />
                 {renderTrackRows(filteredTracks)}
               </section>
 
@@ -1111,21 +1110,7 @@ export default function App() {
                   ))}
                 </div>
 
-                {!getMusicProviders().find((provider) => provider.id === "jamendo")?.configured && (
-                  <form className="provider-setup" onSubmit={configureJamendo}>
-                    <div>
-                      <strong>Подключить Jamendo</strong>
-                      <span>Бесплатный Client ID для API: <a href="https://devportal.jamendo.com/" target="_blank" rel="noreferrer">получить на devportal.jamendo.com</a></span>
-                    </div>
-                    <input
-                      value={jamendoClientIdInput}
-                      onChange={(event) => setJamendoClientIdInput(event.target.value)}
-                      placeholder="Jamendo Client ID"
-                      aria-label="Jamendo Client ID"
-                    />
-                    <button className="primary-button" type="submit" disabled={!jamendoClientIdInput.trim()}>Подключить</button>
-                  </form>
-                )}
+                <a className="manage-sources-link" href="#/settings"><Settings size={14} /> Управлять источниками и профилем <ArrowRight size={14} /></a>
 
                 {providerSearchLoading && (
                   <div className="provider-loading"><span className="loading-spinner" /> Ищем полные версии в подключённых источниках…</div>
@@ -1380,7 +1365,7 @@ export default function App() {
         <div className="player-center">
           <div className="player-state">
             <span className={"player-live-dot" + (streamStatus === "playing" ? " playing" : "")} />
-            {currentFullTrack ? (streamMessage || currentFullTrack.providerName) : "Демо-каталог · источник не подключён"}
+            {currentFullTrack ? (streamMessage || currentFullTrack.providerName) : (streamStatus === "error" ? streamMessage : "Нажми на трек — ищем полную версию в источниках")}
           </div>
           <div className="player-controls">
             <button className="player-play" onClick={togglePlayback} disabled={!currentFullTrack || streamStatus === "connecting"} aria-label={streamStatus === "playing" ? "Пауза" : "Воспроизвести"}>
