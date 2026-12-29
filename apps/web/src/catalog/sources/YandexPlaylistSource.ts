@@ -1,5 +1,4 @@
 import type {
-  ImportedTrack,
   IMetadataSource,
   SourceImportContext,
   SourceImportInput,
