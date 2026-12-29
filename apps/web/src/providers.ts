@@ -5,7 +5,8 @@ export type MusicSourceId =
   | "youtube"
   | "soundcloud"
   | "opensubsonic"
-  | "custom-url";
+  | "custom-url"
+  | "catalog-site";
 
 export type FullTrackResult = {
   id: string;
@@ -18,7 +19,7 @@ export type FullTrackResult = {
   artworkUrl?: string;
   sourceUrl: string;
   streamUrl: string;
-  playbackKind?: "audio" | "youtube" | "soundcloud";
+  playbackKind?: "audio" | "youtube" | "soundcloud" | "site";
   youtubeVideoId?: string;
   licenseUrl?: string;
   licenseName?: string;
