@@ -91,7 +91,7 @@ export function setJamendoClientId(value: string): boolean {
     if (clientId) window.localStorage.setItem(JAMENDO_STORAGE_KEY, clientId);
     else window.localStorage.removeItem(JAMENDO_STORAGE_KEY);
   } catch {
-    return false;
+    return Boolean(clientId);
   }
   return true;
 }
