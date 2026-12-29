@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AudioLines,
   ArrowRight,
@@ -10,6 +10,9 @@ import {
   ListMusic,
   MoreHorizontal,
   Plus,
+  Play,
+  Pause,
+  ExternalLink,
   Search,
   Sparkles,
   ThumbsDown,
@@ -18,6 +21,15 @@ import {
   X,
 } from "lucide-react";
 import { getTasteTags, recommendTracks } from "./recommendations";
+import {
+  formatDuration,
+  getEquivalentFullTrackCandidates,
+  getMusicProviders,
+  searchFullTrackSources,
+  setJamendoClientId,
+  type FullTrackResult,
+  type ProviderSearchResult,
+} from "./providers";
 
 type Variant = {
   id: string;
@@ -50,6 +62,7 @@ type Playlist = {
 type QueueItem = {
   trackId: string;
   variantId: string;
+  sourceTrack?: FullTrackResult;
 };
 
 type Page =
