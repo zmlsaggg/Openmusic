@@ -500,7 +500,7 @@ export default function App() {
   useEffect(() => writeStorage("openmusic:imported-collections", importedCollections), [importedCollections]);
   useEffect(() => writeStorage("openmusic:imported-local-plays", importedLocalPlays), [importedLocalPlays]);
 
-  const selectedArtistName = page === "artist" ? route.artistName ?? "" : "";
+  const selectedArtistName = route.page === "artist" ? route.artistName ?? "" : "";
   const importedCatalogTracks = useMemo(() => {
     const merged = new Map<string, ImportedTrack>();
     for (const collection of importedCollections) {
@@ -795,25 +795,6 @@ export default function App() {
     }
   }
 
-  function configureSoundCloud(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (setSoundCloudAccessToken(soundCloudTokenInput)) {
-      setSoundCloudConfigured(Boolean(soundCloudTokenInput.trim()));
-      setSoundCloudTokenInput("");
-      setJamendoConfigVersion((version) => version + 1);
-    }
-  }
-
-  function disconnectSoundCloud() {
-    setSoundCloudAccessToken("");
-    setSoundCloudConfigured(false);
-    setSoundCloudTrack(null);
-    setCurrentFullTrack((current) => current?.providerId === "soundcloud" ? null : current);
-    setStreamStatus("idle");
-    setStreamMessage("");
-    setJamendoConfigVersion((version) => version + 1);
-  }
-
   async function addOpenSubsonic(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setOpenSubsonicBusy(true);
@@ -864,6 +845,165 @@ export default function App() {
     removeDirectAudioSource(sourceId);
     setDirectAudioItems(getDirectAudioSources());
     setJamendoConfigVersion((version) => version + 1);
+  }
+
+  async function handleImportFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    if (!file) return;
+    try {
+      setImportValue(await file.text());
+      setImportFileName(file.name);
+      setImportFormat(/\.html?$/i.test(file.name) ? "universal-html" : "spotify-export");
+      setImportFeedback("Файл загружен. Проверь источник и нажми «Перенести».");
+    } catch {
+      setImportFeedback("Не удалось прочитать выбранный файл.");
+    }
+    event.currentTarget.value = "";
+  }
+
+  async function runCatalogImport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!importValue.trim()) {
+      setImportFeedback("Добавь ссылку, JSON/CSV или HTML.");
+      return;
+    }
+
+    setImportBusy(true);
+    setImportFeedback("Читаю источник и проверяю доступность...");
+    try {
+      const htmlSource = ["universal-html", "mp3-archive-metadata", "artist-catalog-html"].includes(importFormat);
+      const isUrl = /^https?:\/\//i.test(importValue.trim());
+      const input: SourceImportInput = {
+        kind: htmlSource ? "html" : isUrl ? "url" : importFileName ? "file" : "text",
+        value: importValue,
+        fileName: importFileName || undefined,
+        sourceUrl: importSourceUrl.trim() || undefined,
+      };
+      const context = {
+        youtubeApiKey: getYouTubeApiKey() || undefined,
+        yandexToken: yandexTokenInput.trim() || undefined,
+      };
+      const collection = importFormat === "auto"
+        ? await catalogAggregatorRef.current.import(input, context)
+        : await catalogAggregatorRef.current.importFrom(importFormat, input, context);
+
+      setImportedCollections((items) => [collection, ...items]);
+      setImportFeedback(
+        "Импортировано " + collection.tracks.length + " треков из " + collection.name +
+        ". " + collection.tracks.filter((track) => track.sources.some((source) => source.state === "active")).length +
+        " треков имеют активный источник.",
+      );
+      setImportValue("");
+      setImportFileName("");
+      setImportSourceUrl("");
+    } catch (error) {
+      setImportFeedback(error instanceof Error ? error.message : "Не удалось импортировать источник.");
+    } finally {
+      setImportBusy(false);
+    }
+  }
+
+  function deleteImportedCollection(collectionId: string) {
+    setImportedCollections((items) => items.filter((item) => item.id !== collectionId));
+  }
+
+  function countImportedPlay(trackId: string) {
+    setImportedLocalPlays((items) => ({ ...items, [trackId]: (items[trackId] ?? 0) + 1 }));
+  }
+
+  async function playImportedTrack(track: ImportedTrack) {
+    setResolvingImportedId(track.id);
+    setStreamStatus("connecting");
+    setStreamMessage("Ищем доступную версию: " + track.title);
+    try {
+      const preferred = track.sources.find((source) => source.state === "active" && source.platform === "soundcloud" && source.embedUrl);
+      const youtube = track.sources.find((source) => source.state === "active" && source.platform === "youtube" && source.embedUrl);
+      const media = track.sources.find((source) => source.state === "active" && source.mediaUrl);
+
+      if (preferred) {
+        const fullTrack: FullTrackResult = {
+          id: preferred.id,
+          providerId: "soundcloud",
+          providerName: "SoundCloud · официальный Widget",
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          durationMs: track.durationMs ?? 0,
+          artworkUrl: track.artworkUrl,
+          sourceUrl: preferred.url,
+          streamUrl: preferred.url,
+          playbackKind: "soundcloud",
+          tags: [],
+          fullTrack: true,
+        };
+        await playFullTrack(fullTrack, []);
+        countImportedPlay(track.id);
+        return;
+      }
+
+      if (youtube) {
+        const parsed = new URL(youtube.url);
+        const videoId = parsed.searchParams.get("v") ?? (parsed.hostname === "youtu.be" ? parsed.pathname.slice(1) : "");
+        if (videoId) {
+          const fullTrack: FullTrackResult = {
+            id: videoId,
+            providerId: "youtube",
+            providerName: "YouTube · официальный плеер",
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            durationMs: track.durationMs ?? 0,
+            artworkUrl: track.artworkUrl,
+            sourceUrl: youtube.url,
+            streamUrl: youtube.url,
+            playbackKind: "youtube",
+            youtubeVideoId: videoId,
+            tags: [],
+            fullTrack: true,
+          };
+          await playFullTrack(fullTrack, []);
+          countImportedPlay(track.id);
+          return;
+        }
+      }
+
+      if (media?.mediaUrl) {
+        const fullTrack: FullTrackResult = {
+          id: media.id,
+          providerId: "custom-url",
+          providerName: media.label,
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          durationMs: track.durationMs ?? 0,
+          artworkUrl: track.artworkUrl,
+          sourceUrl: media.url,
+          streamUrl: media.mediaUrl,
+          playbackKind: "audio",
+          licenseUrl: media.licenseUrl,
+          tags: [],
+          fullTrack: true,
+        };
+        await playFullTrack(fullTrack, []);
+        countImportedPlay(track.id);
+        return;
+      }
+
+      const result = await searchFullTrackSources(track.artist + " " + track.title);
+      const match = findBestTrackMatchForQuery(track.artist + " " + track.title, result.tracks);
+      if (match) {
+        await playFullTrack(match, result.tracks);
+        countImportedPlay(track.id);
+      } else {
+        setStreamStatus("error");
+        setStreamMessage("Не нашёл бесплатную версию. Открой оригинальную страницу источника из списка.");
+      }
+    } catch (error) {
+      setStreamStatus("error");
+      setStreamMessage(error instanceof Error ? error.message : "Не удалось воспроизвести трек.");
+    } finally {
+      setResolvingImportedId("");
+    }
   }
 
   function togglePlayback() {
