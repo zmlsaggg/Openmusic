@@ -80,7 +80,7 @@ export class CatalogAggregatorService {
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Ошибка источника.";
-      const state: SourceState = /404|410|not found|пуст|нет треков/i.test(message) ? "inactive" : "degraded";
+      const state: SourceState = /401|403|404|410|429|500|502|503|504|not found|пуст|нет треков/i.test(message) ? "inactive" : "degraded";
       this.sourceHealth.set(source.id, { state, message, checkedAt: Date.now() });
       throw error;
     }
