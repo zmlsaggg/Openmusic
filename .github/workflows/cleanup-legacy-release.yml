@@ -1,0 +1,23 @@
+name: Remove legacy web archive assets
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    if: github.event.head_commit.message == 'Remove legacy web archive assets'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Remove old prototype ZIP files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete-asset v0.1.0 OpenMusic-web-v0.1.0.zip --yes
+          gh release delete-asset v0.1.0 OpenMusic-web-v0.1.0.zip.sha256 --yes
