@@ -98,7 +98,7 @@ export function makeImportedTrack(input: {
 
 export function statusFromHttp(status: number): SourceState {
   if (status >= 200 && status < 400) return "active";
-  if (status === 404 || status === 410 || status >= 500) return "inactive";
+  if (status === 401 || status === 403 || status === 404 || status === 410 || status >= 500) return "inactive";
   return "degraded";
 }
 
