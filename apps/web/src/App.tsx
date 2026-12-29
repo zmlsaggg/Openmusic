@@ -572,8 +572,25 @@ export default function App() {
     });
   }
 
-  async function playFullTrack(track: FullTrackResult, excludedProviders: MusicSourceId[] = []) {
-    const candidates = getEquivalentFullTrackCandidates(track, providerResults.tracks).filter((candidate) => !excludedProviders.includes(candidate.providerId));
+  async function playFullTrack(
+    track: FullTrackResult,
+    availableResults: FullTrackResult[] = providerResults.tracks,
+    excludedProviders: MusicSourceId[] = [],
+  ) {
+    if (track.playbackKind === "youtube" && track.youtubeVideoId) {
+      audioRef.current?.pause();
+      setCurrentFullTrack(track);
+      setYoutubeTrack(track);
+      setPlaybackTime(0);
+      setPlaybackDuration(track.durationMs / 1000);
+      setStreamStatus("playing");
+      setStreamMessage("Официальный YouTube-плеер · полная версия");
+      return;
+    }
+
+    setYoutubeTrack(null);
+    const candidates = getEquivalentFullTrackCandidates(track, availableResults)
+      .filter((candidate) => !excludedProviders.includes(candidate.providerId));
     const fallbacks = candidates.slice(1).sort((first, second) => {
       const firstLatency = providerStartupMs[first.providerId] ?? 10000;
       const secondLatency = providerStartupMs[second.providerId] ?? 10000;
@@ -648,6 +665,33 @@ export default function App() {
     setStreamMessage("Не удалось подключиться к источникам: " + lastError);
   }
 
+  function selectDemoTrack(track: Track) {
+    const term = track.artist + " " + track.title;
+    setSelectedTrackId(track.id);
+    setSelectedVariantId(track.variants[0].id);
+    setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 40));
+    setYoutubeTrack(null);
+    setStreamStatus("connecting");
+    setStreamMessage("Ищем полную версию: " + track.title);
+    window.location.hash = "#/search";
+
+    if (query.trim() === term) {
+      void searchFullTrackSources(term).then((result) => {
+        setProviderResults(result);
+        const candidate = result.tracks.find((item) => item.playbackKind !== "youtube") ?? result.tracks[0];
+        if (candidate) {
+          void playFullTrack(candidate, result.tracks);
+        } else {
+          setStreamStatus("error");
+          setStreamMessage("Полная версия не найдена. Подключи YouTube или свой сервер в профиле.");
+        }
+      });
+    } else {
+      autoPlayQueryRef.current = term;
+      setQuery(term);
+    }
+  }
+
   function addFullTrackToQueue(track: FullTrackResult) {
     setQueue((items) => [...items, {
       trackId: track.providerId + ":" + track.id,
@@ -679,14 +723,8 @@ export default function App() {
     }
   }
 
-  function selectTrack(track: Track, variant: Variant) {
-    audioRef.current?.pause();
-    setCurrentFullTrack(null);
-    setStreamStatus("idle");
-    setStreamMessage("");
-    setSelectedTrackId(track.id);
-    setSelectedVariantId(variant.id);
-    setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 40));
+  function selectTrack(track: Track, _variant: Variant) {
+    selectDemoTrack(track);
   }
 
   function toggleLike(trackId: string) {
@@ -1137,7 +1175,7 @@ export default function App() {
           const failedProvider = currentFullTrack.providerId;
           const fallback = getEquivalentFullTrackCandidates(currentFullTrack, providerResults.tracks)
             .find((candidate) => candidate.providerId !== failedProvider);
-          if (fallback) void playFullTrack(fallback, [failedProvider]);
+          if (fallback) void playFullTrack(fallback, providerResults.tracks, [failedProvider]);
           else {
             setStreamStatus("error");
             setStreamMessage("Поток прервался, подходящего резервного источника не найдено");
