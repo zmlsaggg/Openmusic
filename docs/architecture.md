@@ -24,6 +24,7 @@ files    catalog  sources    Yandex
 ## Client
 
 - React + TypeScript + Vite, responsive by default.
+- Tauri 2 wraps the same web frontend in a native Windows desktop window; NSIS produces the installable `.exe`.
 - One shared player state: current item, queue, shuffle, repeat, seek and volume.
 - Source-neutral screens: Discover, Search, Library, Favourites, History and Sources.
 - A version group represents a canonical recording plus source-specific variants.
