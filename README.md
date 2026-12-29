@@ -6,7 +6,7 @@ OpenMusic is a modern, multiplatform music discovery client. Search once and com
 
 ## Project status
 
-The first UI scaffold is included in [openmusic-starter.zip](./openmusic-starter.zip). It is a front-end prototype powered by clearly labelled demo data. No real provider, catalogue database or audio stream is connected yet.
+The initial React/Vite client lives in `apps/web`. It is a front-end prototype powered by clearly labelled demo data. No real provider, catalogue database or audio stream is connected yet.
 
 ## Start locally
 
