@@ -24,6 +24,7 @@ import {
   ThumbsDown,
   Trash2,
   Waves,
+  Trophy,
   X,
 } from "lucide-react";
 import { getTasteTags, recommendTracks } from "./recommendations";
@@ -51,6 +52,7 @@ import {
 } from "./providers";
 import { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
 import { PopularityEngine } from "./catalog/PopularityEngine";
+import { censorExplicitText, getChartMonthKey, loadLocalFanChart, loadMonthlyFanChart, recordFanChartEvent, type FanChartEntry, type FanChartSnapshot } from "./fanChart";
 import type { ImportedCollection, ImportedTrack, SourceImportInput } from "./catalog/types";
 
 type Variant = {
@@ -90,6 +92,7 @@ type QueueItem = {
 type Page =
   | "discover"
   | "wave"
+  | "charts"
   | "search"
   | "library"
   | "liked"
@@ -216,6 +219,7 @@ const tracks: Track[] = [
 const mainLinks = [
   { label: "Главная", page: "discover" as Page, href: "#/discover", icon: Home },
   { label: "Моя волна", page: "wave" as Page, href: "#/wave", icon: Waves },
+  { label: "Чарт", page: "charts" as Page, href: "#/charts", icon: Trophy },
   { label: "Поиск", page: "search" as Page, href: "#/search", icon: Search },
 ];
 
@@ -256,7 +260,7 @@ function readRoute(): Route {
     }
   }
 
-  if (["wave", "search", "library", "liked", "history", "playlists", "settings", "imports"].includes(page)) {
+  if (["wave", "charts", "search", "library", "liked", "history", "playlists", "settings", "imports"].includes(page)) {
     return { page };
   }
 
@@ -479,6 +483,8 @@ export default function App() {
   const [providerStartupMs, setProviderStartupMs] = useState<Record<string, number>>(
     () => readStorage("openmusic:provider-startup-ms", {}),
   );
+  const [chartRevision, setChartRevision] = useState(0);
+  const [chartSnapshot, setChartSnapshot] = useState<FanChartSnapshot>(() => loadLocalFanChart());
 
   useEffect(() => {
     const syncRoute = () => setRoute(readRoute());
@@ -500,6 +506,14 @@ export default function App() {
   useEffect(() => writeStorage("openmusic:profile-name", profileName.trim() || "Гость"), [profileName]);
   useEffect(() => writeStorage("openmusic:imported-collections", importedCollections), [importedCollections]);
   useEffect(() => writeStorage("openmusic:imported-local-plays", importedLocalPlays), [importedLocalPlays]);
+
+  useEffect(() => {
+    let active = true;
+    void loadMonthlyFanChart(getChartMonthKey()).then((snapshot) => {
+      if (active) setChartSnapshot(snapshot);
+    });
+    return () => { active = false; };
+  }, [chartRevision, route.page]);
 
   const selectedArtistName = route.page === "artist" ? route.artistName ?? "" : "";
   const importedCatalogTracks = useMemo(() => {
@@ -618,6 +632,7 @@ export default function App() {
   const pageTitle = currentPlaylist?.name ?? ({
     discover: "Главная",
     wave: "Моя волна",
+    charts: "Фан-чарт",
     search: "Поиск",
     library: "Моя музыка",
     liked: "Мне нравится",
@@ -638,6 +653,42 @@ export default function App() {
     });
   }
 
+  function recordChartView(track: { title: string; artist: string; artworkUrl?: string }) {
+    void recordFanChartEvent(track, "view").finally(() => setChartRevision((value) => value + 1));
+  }
+
+  function toggleChartEntryLike(entry: FanChartEntry) {
+    const nextLiked = !entry.likedByViewer;
+    void recordFanChartEvent(entry, nextLiked ? "like" : "unlike").finally(() => setChartRevision((value) => value + 1));
+    const matchingDemo = tracks.find((track) =>
+      track.title.toLocaleLowerCase() === entry.title.toLocaleLowerCase() &&
+      track.artist.toLocaleLowerCase() === entry.artist.toLocaleLowerCase(),
+    );
+    const matchingImported = importedCatalogTracks.find((track) =>
+      track.title.toLocaleLowerCase() === entry.title.toLocaleLowerCase() &&
+      track.artist.toLocaleLowerCase() === entry.artist.toLocaleLowerCase(),
+    );
+    const ids = [matchingDemo?.id, matchingImported?.id].filter((id): id is string => Boolean(id));
+    setLikedIds((items) => nextLiked
+      ? [...new Set([...ids, ...items])]
+      : items.filter((id) => !ids.includes(id)));
+  }
+
+  function toggleImportedTrackLike(track: ImportedTrack) {
+    const shouldLike = !likedIds.includes(track.id);
+    setLikedIds((items) => shouldLike
+      ? [track.id, ...items.filter((id) => id !== track.id)]
+      : items.filter((id) => id !== track.id));
+    void recordFanChartEvent(track, shouldLike ? "like" : "unlike").finally(() => setChartRevision((value) => value + 1));
+  }
+
+  function playChartEntry(entry: FanChartEntry) {
+    const queryText = entry.artist + " " + entry.title;
+    autoPlayQueryRef.current = queryText;
+    setQuery(queryText);
+    window.location.hash = "#/search";
+  }
+
   async function playFullTrack(
     track: FullTrackResult,
     availableResults: FullTrackResult[] = providerResults.tracks,
@@ -654,6 +705,7 @@ export default function App() {
       setPlaybackDuration(track.durationMs / 1000);
       setStreamStatus("playing");
       setStreamMessage("Официальный YouTube-плеер · полная версия");
+      recordChartView(track);
       return;
     }
 
@@ -667,6 +719,7 @@ export default function App() {
       setPlaybackDuration(track.durationMs / 1000);
       setStreamStatus("paused");
       setStreamMessage("Оригинальный плеер каталога · нажми Play внутри встроенной страницы");
+      recordChartView(track);
       return;
     }
 
@@ -680,6 +733,7 @@ export default function App() {
       setPlaybackDuration(track.durationMs / 1000);
       setStreamStatus("playing");
       setStreamMessage("Официальный SoundCloud-плеер · full track");
+      recordChartView(track);
       return;
     }
 
@@ -752,6 +806,7 @@ export default function App() {
         setPlaybackDuration(audio.duration || candidate.durationMs / 1000);
         setStreamStatus("playing");
         setStreamMessage(candidate.providerName + " · полный трек");
+        recordChartView(candidate);
         return;
       } catch (error) {
         lastError = error instanceof Error ? error.message : "Не удалось открыть источник";
@@ -1096,8 +1151,13 @@ export default function App() {
   }
 
   function toggleLike(trackId: string) {
-    setLikedIds((items) => items.includes(trackId) ? items.filter((id) => id !== trackId) : [trackId, ...items]);
+    const track = tracks.find((item) => item.id === trackId);
+    const shouldLike = !likedIds.includes(trackId);
+    setLikedIds((items) => shouldLike ? [trackId, ...items] : items.filter((id) => id !== trackId));
     setDislikedIds((items) => items.filter((id) => id !== trackId));
+    if (track) {
+      void recordFanChartEvent(track, shouldLike ? "like" : "unlike").finally(() => setChartRevision((value) => value + 1));
+    }
   }
 
   function dislikeTrack(trackId: string) {
@@ -1989,6 +2049,7 @@ export default function App() {
         {[
           { label: "Главная", page: "discover" as Page, href: "#/discover", icon: Home },
           { label: "Волна", page: "wave" as Page, href: "#/wave", icon: Waves },
+          { label: "Чарт", page: "charts" as Page, href: "#/charts", icon: Trophy },
           { label: "Поиск", page: "search" as Page, href: "#/search", icon: Search },
           { label: "Музыка", page: "library" as Page, href: "#/library", icon: Library },
           { label: "Любимое", page: "liked" as Page, href: "#/liked", icon: Heart },
