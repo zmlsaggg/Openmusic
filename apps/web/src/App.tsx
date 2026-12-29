@@ -28,6 +28,7 @@ import {
   searchFullTrackSources,
   setJamendoClientId,
   type FullTrackResult,
+  type MusicSourceId,
   type ProviderSearchResult,
 } from "./providers";
 
@@ -521,8 +522,8 @@ export default function App() {
     });
   }
 
-  async function playFullTrack(track: FullTrackResult) {
-    const candidates = getEquivalentFullTrackCandidates(track, providerResults.tracks);
+  async function playFullTrack(track: FullTrackResult, excludedProviders: MusicSourceId[] = []) {
+    const candidates = getEquivalentFullTrackCandidates(track, providerResults.tracks).filter((candidate) => !excludedProviders.includes(candidate.providerId));
     const fallbacks = candidates.slice(1).sort((first, second) => {
       const firstLatency = providerStartupMs[first.providerId] ?? 10000;
       const secondLatency = providerStartupMs[second.providerId] ?? 10000;
