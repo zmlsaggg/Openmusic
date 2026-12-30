@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (for example v0.1.6)"
+        description: "Release tag (for example v0.1.7)"
         required: true
-        default: "v0.1.6"
+        default: "v0.1.7"
         type: string
 
 permissions:
@@ -66,11 +66,16 @@ jobs:
           tagName: v${{ steps.version.outputs.version }}
           releaseName: OpenMusic v${{ steps.version.outputs.version }}
           releaseBody: |
-            ## OpenMusic Windows installer
+            ## OpenMusic
 
-            Download the NSIS setup executable to install OpenMusic on Windows 10/11 (x64).
+            Windows installer for Windows 10/11 (x64). The Android universal APK is attached to this release by the Mobile builds workflow.
 
-            This version adds free playlist metadata import from Spotify account exports, public Yandex Music playlists, SoundCloud oEmbed/Widget and YouTube playlists; a TypeScript CatalogAggregatorService; source health validation; duplicate aggregation; popularity ranking and artist profiles. The paid SoundCloud Developer API is not used, Spotify Premium API access is not required, and OpenMusic never downloads or mirrors music from those services.
+            - Refined responsive interface, navigation, player and mobile touch controls.
+            - Subtle interface motion with reduced-motion accessibility support.
+            - Android universal APK for direct installation and testing.
+            - iOS packaging is intentionally deferred.
+
+            Music playback remains subject to each provider's own availability, embedding rules and licensing.
           releaseCommitish: ${{ github.sha }}
           releaseDraft: false
           prerelease: false
