@@ -63,17 +63,44 @@ function robotsAllows(robots: string, path: string): boolean {
   return matchedRule?.allow ?? !matchedRule;
 }
 
-async function readText(url: string, init: RequestInit = {}): Promise<{ response: Response; text: string }> {
-  const response = await fetch(url, {
-    ...init,
-    redirect: "follow",
-    headers: {
-      "User-Agent": "OpenMusicCatalogSearch/0.1 (+https://github.com/zmlsaggg/Openmusic)",
-      "Accept": "text/html,application/xhtml+xml",
-      ...(init.headers ?? {}),
-    },
-    signal: AbortSignal.timeout(9000),
-  });
+async function fetchText(
+  url: string,
+  init: RequestInit = {},
+  parentSignal?: AbortSignal,
+  timeoutMs = 3000,
+): Promise<{ response: Response; text: string }> {
+  const controller = new AbortController();
+  const abortFromParent = () => controller.abort();
+  if (parentSignal?.aborted) controller.abort();
+  else parentSignal?.addEventListener("abort", abortFromParent, { once: true });
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      ...init,
+      redirect: "follow",
+      headers: {
+        "User-Agent": "OpenMusicCatalogSearch/0.1 (+https://github.com/zmlsaggg/Openmusic)",
+        "Accept": "text/html,application/xhtml+xml",
+        ...(init.headers ?? {}),
+      },
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    return { response, text };
+  } finally {
+    clearTimeout(timeout);
+    parentSignal?.removeEventListener("abort", abortFromParent);
+  }
+}
+
+async function readText(
+  url: string,
+  init: RequestInit = {},
+  parentSignal?: AbortSignal,
+  timeoutMs = 3500,
+): Promise<{ response: Response; text: string }> {
+  const { response, text } = await fetchText(url, init, parentSignal, timeoutMs);
   if (!response.ok) throw new Error("HTTP " + response.status);
   const finalUrl = new URL(response.url || url);
   const requestedUrl = new URL(url);
@@ -83,10 +110,26 @@ async function readText(url: string, init: RequestInit = {}): Promise<{ response
   const type = response.headers.get("content-type") ?? "";
   if (type && !/text\/html|application\/xhtml\+xml/i.test(type)) throw new Error("Источник вернул не HTML");
   const declaredLength = Number(response.headers.get("content-length") ?? 0);
-  if (declaredLength > 1_500_000) throw new Error("Страница слишком большая");
-  const text = await response.text();
-  if (text.length > 1_500_000) throw new Error("Страница слишком большая");
+  if (declaredLength > 1_500_000 || text.length > 1_500_000) throw new Error("Страница слишком большая");
   return { response, text };
+}
+
+type CachedPreflight = {
+  expiresAt: number;
+  robotsText: string;
+  homeHtml: string;
+};
+
+const PREFLIGHT_CACHE = new Map<string, CachedPreflight>();
+const SEARCH_CACHE = new Map<string, { expiresAt: number; pageUrl: string; html: string }>();
+
+function rememberSearch(key: string, value: { pageUrl: string; html: string }): void {
+  SEARCH_CACHE.set(key, { ...value, expiresAt: Date.now() + 30_000 });
+  while (SEARCH_CACHE.size > 64) {
+    const oldest = SEARCH_CACHE.keys().next().value;
+    if (!oldest) break;
+    SEARCH_CACHE.delete(oldest);
+  }
 }
 
 function buildFormRequest(html: string, base: string, query: string): { url: string; init: RequestInit } | null {
@@ -150,37 +193,74 @@ export const onRequest = async ({ request }: { request: Request }): Promise<Resp
   if (!site) return json({ error: "Unknown or unsupported catalog source." }, 404);
   if (query.length < 2) return json({ error: "Search query must contain at least two characters." }, 400);
 
+  const cacheKey = sourceId + "::" + query.toLocaleLowerCase();
+  const cachedSearch = SEARCH_CACHE.get(cacheKey);
+  if (cachedSearch && cachedSearch.expiresAt > Date.now()) {
+    return json({ sourceId, pageUrl: cachedSearch.pageUrl, html: cachedSearch.html });
+  }
+  if (cachedSearch) SEARCH_CACHE.delete(cacheKey);
+
+  const requestController = new AbortController();
+  const abortRequest = () => requestController.abort();
+  if (request.signal.aborted) requestController.abort();
+  else request.signal.addEventListener("abort", abortRequest, { once: true });
+
   try {
     const origin = new URL(site.origin);
-    let robotsText = "";
-    try {
-      const robotsResponse = await fetch(origin.origin + "/robots.txt", {
-        headers: { "User-Agent": "OpenMusicCatalogSearch/0.1 (+https://github.com/zmlsaggg/Openmusic)" },
-        signal: AbortSignal.timeout(4000),
-      });
-      if (robotsResponse.ok) robotsText = (await robotsResponse.text()).slice(0, 100_000);
-      else if (robotsResponse.status !== 404 && robotsResponse.status !== 410) {
-        return json({ sourceId, error: "Не удалось проверить robots.txt; источник пропущен." }, 503);
+    let preflight = PREFLIGHT_CACHE.get(sourceId);
+    if (!preflight || preflight.expiresAt <= Date.now()) {
+      // robots.txt and the search form are independent. Fetch them concurrently
+      // once per warm Worker isolate rather than paying both round trips on every keystroke.
+      const [robotsResult, home] = await Promise.all([
+        fetchText(origin.origin + "/robots.txt", {
+          headers: { "User-Agent": "OpenMusicCatalogSearch/0.1 (+https://github.com/zmlsaggg/Openmusic)" },
+        }, requestController.signal, 1800),
+        readText(site.origin + "/", {}, requestController.signal, 2600),
+      ]);
+
+      let robotsText = "";
+      if (robotsResult.response.ok) {
+        const robotsUrl = new URL(robotsResult.response.url || origin.origin + "/robots.txt");
+        if (robotsUrl.hostname !== origin.hostname && !robotsUrl.hostname.endsWith("." + origin.hostname)) {
+          throw new Error("Редирект robots.txt на другой домен заблокирован");
+        }
+        robotsText = robotsResult.text.slice(0, 100_000);
+      } else if (robotsResult.response.status !== 404 && robotsResult.response.status !== 410) {
+        throw new Error("Не удалось проверить robots.txt; источник пропущен.");
       }
-    } catch {
-      return json({ sourceId, error: "Не удалось проверить robots.txt; источник пропущен." }, 503);
+
+      preflight = {
+        expiresAt: Date.now() + 5 * 60_000,
+        robotsText,
+        homeHtml: home.text,
+      };
+      PREFLIGHT_CACHE.set(sourceId, preflight);
+      while (PREFLIGHT_CACHE.size > 40) {
+        const oldest = PREFLIGHT_CACHE.keys().next().value;
+        if (!oldest) break;
+        PREFLIGHT_CACHE.delete(oldest);
+      }
     }
-    const home = await readText(site.origin + "/");
-    const form = buildFormRequest(home.text, site.origin + "/", query);
+
+    const form = buildFormRequest(preflight.homeHtml, site.origin + "/", query);
     if (!form) {
       return json({ sourceId, error: "Не удалось обнаружить доступную HTML-форму поиска на сайте." }, 422);
     }
     const searchPath = new URL(form.url).pathname;
-    if (!robotsAllows(robotsText, searchPath)) {
+    if (!robotsAllows(preflight.robotsText, searchPath)) {
       return json({ sourceId, error: "Путь поиска запрещён правилами robots.txt этого сайта." }, 403);
     }
-    const search = await readText(form.url, form.init);
+
+    const search = await readText(form.url, form.init, requestController.signal, 3500);
     const pageUrl = search.response.url || form.url;
+    rememberSearch(cacheKey, { pageUrl, html: search.text });
     return json({ sourceId, pageUrl, html: search.text });
   } catch (error) {
     return json({
       sourceId,
       error: error instanceof Error ? error.message : "Каталог временно недоступен.",
     }, 502);
+  } finally {
+    request.signal.removeEventListener("abort", abortRequest);
   }
 };
