@@ -5,6 +5,9 @@ on:
     branches: [main]
   push:
     branches: [main]
+    # Workflow-only maintenance commits must not rebuild the APK.
+    paths-ignore:
+      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:
