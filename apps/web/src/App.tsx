@@ -802,6 +802,36 @@ export default function App() {
     (artist) => artist.name.toLocaleLowerCase() === selectedArtistName.toLocaleLowerCase(),
   );
 
+  const searchArtists = useMemo(() => {
+    const grouped = new Map<string, { name: string; artworkUrl?: string; trackCount: number }>();
+    for (const track of providerResults.tracks) {
+      const name = track.artist.trim();
+      if (!name) continue;
+      const key = name.toLocaleLowerCase();
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.trackCount += 1;
+        if (!existing.artworkUrl && track.artworkUrl) existing.artworkUrl = track.artworkUrl;
+      } else {
+        grouped.set(key, { name, artworkUrl: track.artworkUrl, trackCount: 1 });
+      }
+    }
+    return [...grouped.values()].map((artist) => ({
+      ...artist,
+      totalPopularity: importedArtists.find((item) => item.name.toLocaleLowerCase() === artist.name.toLocaleLowerCase())?.totalPopularity
+        ?? artist.trackCount,
+    })).sort((first, second) =>
+      second.totalPopularity - first.totalPopularity || second.trackCount - first.trackCount
+    );
+  }, [providerResults.tracks, importedArtists]);
+
+  const selectedSearchArtistTracks = useMemo(
+    () => providerResults.tracks.filter((track) =>
+      track.artist.trim().toLocaleLowerCase() === selectedArtistName.trim().toLocaleLowerCase()
+    ),
+    [providerResults.tracks, selectedArtistName],
+  );
+
   const selectedTrack = tracks.find((track) => track.id === selectedTrackId) ?? tracks[0];
   const selectedVariant = selectedTrack.variants.find((variant) => variant.id === selectedVariantId) ?? selectedTrack.variants[0];
   const currentPlaylist = playlists.find((playlist) => playlist.id === route.playlistId);
@@ -809,7 +839,11 @@ export default function App() {
   const activePage = page === "playlist" ? "playlists" : page;
 
   useEffect(() => {
-    if (page !== "search" || query.trim().length < 2) {
+    if (page !== "search") {
+      setProviderSearchLoading(false);
+      return;
+    }
+    if (query.trim().length < 2) {
       setProviderResults({ tracks: [], failures: [] });
       setProviderSearchLoading(false);
       return;
@@ -2004,6 +2038,23 @@ export default function App() {
                   <div className="provider-empty">Ничего не найдено</div>
                 )}
                 {!query.trim() && filteredTracks.length === 0 && renderTrackRows(filteredTracks)}
+                {searchArtists.length > 0 && (
+                  <div className="search-artists">
+                    <div className="section-heading"><h2>Artists</h2></div>
+                    <div className="search-artist-list">
+                      {searchArtists.map((artist) => (
+                        <button
+                          className="search-artist-item"
+                          key={artist.name}
+                          onClick={() => { window.location.hash = "#/artist/" + encodeURIComponent(artist.name); }}
+                        >
+                          {artist.artworkUrl ? <img src={artist.artworkUrl} alt="" loading="lazy" /> : <span className="search-artist-fallback"><UserRound size={17} /></span>}
+                          <span><strong>{artist.name}</strong><small>{artist.trackCount} треков</small></span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </section>
             </>
           )}
@@ -2212,11 +2263,22 @@ export default function App() {
             <>
               <div className="page-intro artist-profile-intro">
                 <div>
-                  <a className="back-link" href="#/imports">← Перенос музыки</a>
+                  <a className="back-link" href={selectedImportedArtist ? "#/imports" : "#/search"}>{selectedImportedArtist ? "← Перенос музыки" : "← Результаты поиска"}</a>
                   <h1>{selectedImportedArtist?.name ?? selectedArtistName}</h1>
-                  <span>{selectedImportedArtist ? selectedImportedArtist.trackCount + " треков · popularity " + Math.round(selectedImportedArtist.totalPopularity) : "Артист не найден в импортированной библиотеке"}</span>
+                  <span>
+                    {selectedImportedArtist
+                      ? selectedImportedArtist.trackCount + " треков · popularity " + Math.round(selectedImportedArtist.totalPopularity)
+                      : selectedSearchArtistTracks.length
+                        ? selectedSearchArtistTracks.length + " треков из найденных источников"
+                        : "Артист не найден в доступных результатах"}
+                  </span>
                 </div>
-                {selectedImportedArtist?.avatarUrl && <img src={selectedImportedArtist.avatarUrl} alt="" />}
+                {(selectedImportedArtist?.avatarUrl || selectedSearchArtistTracks.find((track) => track.artworkUrl)?.artworkUrl) && (
+                  <img
+                    src={selectedImportedArtist?.avatarUrl ?? selectedSearchArtistTracks.find((track) => track.artworkUrl)?.artworkUrl}
+                    alt=""
+                  />
+                )}
               </div>
               {selectedImportedArtist && (
                 <div className="imported-track-list">
@@ -2229,7 +2291,7 @@ export default function App() {
                           <small>{track.sources.map((source) => source.label).join(" · ")}</small>
                         </div>
                         <button className={"subtle-icon imported-track-like" + (likedIds.includes(track.id) ? " active" : "")} onClick={() => toggleImportedTrackLike(track)} aria-label={likedIds.includes(track.id) ? "Убрать лайк" : "Нравится"}><Heart size={15} fill={likedIds.includes(track.id) ? "currentColor" : "none"} /></button>
-                            <button className="primary-button imported-play-button" onClick={() => { void playImportedTrack(track); }} disabled={resolvingImportedId === track.id}>
+                        <button className="primary-button imported-play-button" onClick={() => { void playImportedTrack(track); }} disabled={resolvingImportedId === track.id}>
                           <Play size={14} fill="currentColor" /> {resolvingImportedId === track.id ? "Ищем…" : "Play"}
                         </button>
                       </div>
@@ -2241,6 +2303,18 @@ export default function App() {
                         ))}
                       </div>
                     </article>
+                  ))}
+                </div>
+              )}
+              {!selectedImportedArtist && selectedSearchArtistTracks.length > 0 && (
+                <div className="provider-track-list">
+                  {selectedSearchArtistTracks.map((track) => (
+                    <ProviderTrackRow
+                      key={track.providerId + ":" + track.id}
+                      track={track}
+                      active={currentFullTrack?.providerId === track.providerId && currentFullTrack.id === track.id}
+                      onPlay={(item) => { void playFullTrack(item); }}
+                    />
                   ))}
                 </div>
               )}
