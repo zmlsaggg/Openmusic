@@ -1156,3 +1156,55 @@ h1, h2, h3 { letter-spacing: -.03em; }
 .catalog-source-more { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
 .catalog-source-more summary { color: var(--muted); font-size: 11px; cursor: pointer; }
 .catalog-source-more .catalog-source-grid { margin-top: 10px; max-height: 320px; overflow: auto; padding-right: 4px; }
+
+
+.search-artists {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.search-artists .section-heading { margin-bottom: 10px; }
+.search-artists .section-heading h2 { font-size: 15px; }
+.search-artist-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.search-artist-item {
+  min-width: 0;
+  max-width: 220px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 10px 6px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+}
+.search-artist-item:hover { border-color: var(--line-strong); background: var(--surface-2); }
+.search-artist-item img,
+.search-artist-fallback {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.search-artist-fallback {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: var(--surface-2);
+}
+.search-artist-item > span:last-child { min-width: 0; display: grid; gap: 2px; }
+.search-artist-item strong {
+  max-width: 150px;
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-artist-item small { color: var(--subtle); font-size: 9px; }
