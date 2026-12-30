@@ -9,6 +9,7 @@ export type MusicSourceId =
   | "opensubsonic"
   | "custom-url"
   | "catalog-site"
+  | "openverse"
 ;
 
 export type FullTrackResult = {
@@ -75,6 +76,20 @@ type JamendoTrack = {
   audio?: string;
   license_ccurl?: string;
   musicinfo?: { tags?: { genres?: string[]; vartags?: string[] } };
+};
+
+type OpenverseAudio = {
+  id?: string;
+  title?: string;
+  creator?: string;
+  url?: string;
+  foreign_landing_url?: string;
+  license?: string;
+  license_version?: string;
+  license_url?: string;
+  duration?: number;
+  thumbnail?: string;
+  tags?: Array<{ name?: string }>;
 };
 
 
@@ -470,6 +485,53 @@ async function searchJamendo(query: string, signal?: AbortSignal): Promise<FullT
 }
 
 
+const OPENVERSE_LICENSES = new Set(["cc0", "by", "by-sa", "pdm"]);
+
+function normalizeOpenverseTrack(track: OpenverseAudio): FullTrackResult | null {
+  const id = String(track.id ?? "").trim();
+  const title = track.title?.trim() ?? "";
+  const artist = track.creator?.trim() ?? "";
+  const streamUrl = safeHttpUrl(track.url);
+  const sourceUrl = safeHttpUrl(track.foreign_landing_url);
+  const license = track.license?.trim().toLowerCase() ?? "";
+  const licenseUrl = safeHttpUrl(track.license_url);
+
+  if (!id || !title || !artist || !streamUrl || !sourceUrl || !licenseUrl || !OPENVERSE_LICENSES.has(license)) {
+    return null;
+  }
+
+  return {
+    id,
+    providerId: "openverse",
+    providerName: "Openverse · Creative Commons",
+    title,
+    artist,
+    durationMs: Math.max(0, Number(track.duration ?? 0)) * 1000,
+    artworkUrl: safeHttpUrl(track.thumbnail),
+    sourceUrl,
+    streamUrl,
+    playbackKind: "audio",
+    licenseUrl,
+    licenseName: license.toUpperCase() + (track.license_version ? " " + track.license_version : ""),
+    tags: uniqueStrings((track.tags ?? []).map((tag) => tag.name ?? "")),
+    fullTrack: true,
+  };
+}
+
+async function searchOpenverse(query: string, signal?: AbortSignal): Promise<FullTrackResult[]> {
+  const url = new URL("https://api.openverse.org/v1/audio/");
+  url.searchParams.set("q", query);
+  url.searchParams.set("license", "cc0,by,by-sa,pdm");
+  url.searchParams.set("page_size", "15");
+  url.searchParams.set("mature", "false");
+
+  const response = await readJson<{ results?: OpenverseAudio[] }>(url.toString(), signal);
+  return (response.results ?? [])
+    .map(normalizeOpenverseTrack)
+    .filter((track): track is FullTrackResult => Boolean(track));
+}
+
+
 function isAllowedArchiveLicense(value: string): boolean {
   const license = value.toLowerCase();
   return license.includes("creativecommons.org/licenses/") ||
@@ -768,6 +830,13 @@ export function getMusicProviders(): ProviderHealth[] {
       detail: "Официальный API · полнотрековый стрим",
     },
     {
+      id: "openverse",
+      name: "Openverse",
+      configured: true,
+      state: "ready",
+      detail: "Открыто лицензированное аудио · CC0 / BY / BY-SA / Public Domain",
+    },
+    {
       id: "youtube",
       name: "YouTube",
       configured: Boolean(youtubeApiKey),
@@ -843,6 +912,7 @@ export async function searchFullTrackSources(
     run: () => Promise<FullTrackResult[]>;
   }> = [
     { providerId: "audius", run: () => searchAudius(normalized, signal) },
+    { providerId: "openverse", run: () => searchOpenverse(normalized, signal) },
     { providerId: "custom-url", run: async () => searchDirectAudio(normalized) },
   ];
 
