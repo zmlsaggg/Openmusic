@@ -7,6 +7,7 @@ import type {
 } from "../types";
 import { makeImportedTrack, parseIsoDuration, safeHttpUrl } from "../normalization";
 import { parseMusicHtml } from "./UniversalHtmlSource";
+import { adapterCardSelector, getCatalogAdapter, type CatalogSiteAdapter } from "../siteAdapters";
 
 type SiteConfig = {
   id: string;
@@ -92,26 +93,45 @@ function textOf(root: ParentNode, selectors: string): string {
   return root.querySelector(selectors)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
 }
 
-function parseSiteCards(html: string, sourceUrl: string, platformLabel: string): ImportedTrack[] {
+/** Read a value from the site-specific `data-*` attributes of a card. */
+function datasetValue(card: HTMLElement, attributes: string[]): string {
+  for (const name of attributes) {
+    const direct = (card.dataset as Record<string, string | undefined>)[name];
+    if (direct && direct.trim()) return direct.trim();
+    const attr = card.getAttribute("data-" + name.replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase()));
+    if (attr && attr.trim()) return attr.trim();
+  }
+  return "";
+}
+
+function parseSiteCards(
+  html: string,
+  sourceUrl: string,
+  platformLabel: string,
+  adapter: CatalogSiteAdapter,
+): ImportedTrack[] {
   const doc = new DOMParser().parseFromString(html, "text/html");
-  const selectors = [
-    "[data-track]", "[data-song]", "[data-track-id]", "[data-song-id]",
-    ".track-item", ".track-card", ".song-item", ".song-card",
-    ".music-item", ".music-card", ".track", ".song",
-    "article",
-  ].join(",");
-  const cards = [...doc.querySelectorAll<HTMLElement>(selectors)];
+  const cards = [...doc.querySelectorAll<HTMLElement>(adapterCardSelector(adapter))];
   const tracks: ImportedTrack[] = [];
   const seen = new Set<string>();
 
   for (const card of cards) {
-    const title = card.dataset.trackTitle || card.dataset.songTitle ||
-      card.dataset.title || textOf(card, '[itemprop="name"], .track-title, .song-title, .music-title, .title, h2, h3, h4');
-    const artist = card.dataset.artist || card.dataset.author ||
+    const title = datasetValue(card, adapter.titleAttributes) ||
+      textOf(card, '[itemprop="name"], .track-title, .song-title, .music-title, .title, h2, h3, h4');
+    const artist = datasetValue(card, adapter.artistAttributes) ||
       textOf(card, '[itemprop="byArtist"], .track-artist, .song-artist, .artist, .author, .performer');
     if (!title || !artist || title.length > 180 || artist.length > 180) continue;
 
     const link = card.querySelector<HTMLAnchorElement>('a[href*="/track"], a[href*="/song"], a[href*="/music"], a[href]');
+    // Licensed sources publish a playable file reference on the card itself.
+    const declaredMedia = adapter.audioMode === "licensed-audio"
+      ? safeHttpUrl(
+          card.querySelector<HTMLSourceElement>("audio[src], source[src]")?.getAttribute("src") ??
+          card.getAttribute("data-mp3") ??
+          card.querySelector<HTMLAnchorElement>('a[href$=".mp3"], a[href$=".ogg"]')?.getAttribute("href"),
+          sourceUrl,
+        )
+      : undefined;
     const pageUrl = safeHttpUrl(link?.getAttribute("href"), sourceUrl) ?? safeHttpUrl(sourceUrl);
     if (!pageUrl) continue;
     const key = (artist + "::" + title).toLocaleLowerCase();
@@ -136,8 +156,11 @@ function parseSiteCards(html: string, sourceUrl: string, platformLabel: string):
         platform: "mp3-archive",
         label: platformLabel,
         url: pageUrl,
-        state: "degraded",
-        stateMessage: "Импортирована карточка каталога. Воспроизведение доступно на исходной странице; прямой MP3 URL не извлекается.",
+        state: declaredMedia ? "active" : "degraded",
+        stateMessage: declaredMedia
+          ? "Источник публикует прямой аудиофайл со свободной лицензией — трек играет в плеере OpenMusic."
+          : "Импортирована карточка каталога. Воспроизведение доступно на исходной странице; прямой MP3 URL не извлекается.",
+        ...(declaredMedia ? { mediaUrl: declaredMedia } : {}),
         ...(Number.isFinite(metric) && metric > 0 ? { metrics: { downloadCount: metric } } : {}),
       },
     }));
@@ -189,8 +212,9 @@ export class Mp3CatalogSiteSource implements IMetadataSource {
         );
       }
     }
+    const adapter = getCatalogAdapter(this.config.id, this.config.host, this.config.label);
     const structured = parseMusicHtml(html, url);
-    const cards = parseSiteCards(html, url || "https://" + this.config.host, this.label);
+    const cards = parseSiteCards(html, url || "https://" + this.config.host, this.label, adapter);
     const map = new Map<string, ImportedTrack>();
     for (const track of [...structured, ...cards]) {
       const key = (track.artist + "::" + track.title).toLocaleLowerCase();

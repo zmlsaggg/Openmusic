@@ -50,11 +50,22 @@ The optional list is a set of candidates, not a claim that every hostname is liv
 - Both transports only query allowlisted hosts. They check the public homepage and robots.txt, discover a public GET/POST search form, restrict redirects to the same site, cap HTML size and use request timeouts. They do not send login cookies, rotate proxies, solve CAPTCHAs or bypass bot controls.
 - Enabled sources are queried with a ten-request concurrency limit. The search does not stop after the first exact match from another provider.
 
+## Per-site parsing profiles
+
+Every catalogue host now has its own parsing profile in apps/web/src/catalog/siteAdapters.ts instead of one shared selector list. A profile declares:
+
+- `cardSelectors` — the card markup of that template (for example `.song-item` on MP3Party, `.track-row` on Musify, `.cloudcast` on Mixcloud);
+- `titleAttributes` / `artistAttributes` — the `data-*` attributes that template puts the song and the performer in, tried before generic classes;
+- `mediaHints` — the markup that proves the page can produce sound at all (an audio element, a `data-mp3`/`data-file` attribute, a player iframe, an `.mp3`/`.ogg` reference);
+- `audioMode` — `embed` (sound only through the site's own player) or `licensed-audio` (the page publishes a file under a free licence, so the track can play inside OpenMusic).
+
+Hosts without a hand-written profile still get an explicit default profile, so nothing silently falls back to an implicit selector grab-bag. Settings lists each source together with the way it can actually play sound.
+
 ## Result parsing and playback
 
-The returned HTML is passed through the same Mp3CatalogSiteSource parser used for imports. It reads visible track/song cards, selected data attributes, Schema.org/JSON-LD and OpenGraph metadata, then deduplicates by Artist + Title.
+The returned HTML is passed through the same Mp3CatalogSiteSource parser used for imports, using that source's profile. It reads the profile's cards and attributes, Schema.org/JSON-LD and OpenGraph metadata, then deduplicates by Artist + Title.
 
-Catalogue results open the original track page/player inside OpenMusic. This is not a direct MP3 stream. The original site must allow embedding and may require a Play click, login or region access. A page that loads successfully is not proof that its audio player will work.
+After parsing, each page goes through an audio probe. If the search page contains no player, no audio element, no media reference and no licensed file, the source is dropped for that query instead of contributing silent tracks — search only reports what can actually make sound. When `licensed-audio` sources declare a permissive licence, the track opens as a direct stream in the OpenMusic player; otherwise it opens the original page/player as an embed.
 
 ## HTML import
 

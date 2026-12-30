@@ -154,6 +154,9 @@ OpenMusic has a Tauri 2 Android build command and a GitHub Actions workflow that
 - [Provider and content policy](docs/provider-policy.md)
 - [Mobile builds](docs/mobile-builds.md)
 
-## Windows release
+## Releases
 
-**[Download OpenMusic for Windows — v0.1.6](https://github.com/zmlsaggg/Openmusic/releases/download/v0.1.6/OpenMusic-0.1.6-windows-x64-setup.exe)**
+Every merge into `main` that changes the application is published automatically: `.github/workflows/auto-release.yml` takes the newest `vX.Y.Z` tag, increments the patch version and starts `.github/workflows/release.yml`, which builds the Windows NSIS installer and attaches the matching universal Android APK. A missing APK no longer blocks a release — the installer is published on its own.
+
+- **[All releases](https://github.com/zmlsaggg/Openmusic/releases/latest)** — Windows installer and universal Android APK.
+- Manual bump: run the `Auto release` workflow with `bump: minor`/`major`, or start `OpenMusic Release` directly with a `tag_name`.

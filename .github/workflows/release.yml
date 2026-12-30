@@ -158,13 +158,20 @@ jobs:
           }
 
           if (-not $selectedRun -or -not $selectedArtifact) {
-            throw "No reusable APK found. Run Mobile builds once for the current app source, then start this release again. This workflow will not rebuild Android."
+            # A missing APK must never block the Windows release. The installer is
+            # still published; the Android asset is simply left out this time.
+            Write-Host "::warning::No reusable APK for the current app source. Publishing the Windows release without the Android asset."
+            "run_id=" >> $env:GITHUB_OUTPUT
+            "attached=false" >> $env:GITHUB_OUTPUT
+            exit 0
           }
 
           Write-Host "Reusing APK artifact $($selectedArtifact.id) from Mobile builds run $($selectedRun.id), commit $($selectedRun.head_sha)."
           "run_id=$($selectedRun.id)" >> $env:GITHUB_OUTPUT
+          "attached=true" >> $env:GITHUB_OUTPUT
 
       - name: Download the existing Android APK (no rebuild)
+        if: steps.apk-source.outputs.run_id != ''
         uses: actions/download-artifact@v4
         with:
           name: OpenMusic-Android-APK
@@ -183,10 +190,11 @@ jobs:
           releaseBody: |
             ## OpenMusic
 
-            Windows installer for Windows 10/11 (x64), plus a universal Android APK reused from the matching successful Mobile builds workflow.
+            Windows installer for Windows 10/11 (x64). The universal Android APK is attached when a matching successful Mobile builds artifact exists.
 
             - Windows NSIS installer (.exe).
-            - Universal Android APK attached without rebuilding it in this workflow.
+            - Universal Android APK from the matching Mobile builds run, without rebuilding it here.
+            - Per-site catalogue parsing: each source is read with its own template profile and only surfaces results that can actually play.
             - Multi-source music discovery and playback.
 
             Music playback remains subject to each provider's availability, embedding rules and licensing.
@@ -207,6 +215,7 @@ jobs:
           retention-days: 14
 
       - name: Attach the reused APK to GitHub Release
+        if: steps.apk-source.outputs.run_id != ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

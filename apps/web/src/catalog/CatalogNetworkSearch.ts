@@ -3,6 +3,7 @@ import type { CatalogAggregatorService } from "./CatalogAggregatorService";
 import type { ImportedTrack } from "./types";
 import type { FullTrackResult } from "../providers";
 import { scoreTrackMatch } from "./trackMatching";
+import { getCatalogAdapter, probeCatalogAudio } from "./siteAdapters";
 
 export type CatalogSearchSource = {
   id: string;
@@ -85,6 +86,9 @@ type ParsedSourceResult = {
   sourceId: string;
   tracks: ImportedTrack[];
   skipped: boolean;
+  /** Set when the source answered but could not produce any sound. */
+  silent?: boolean;
+  reason?: string;
 };
 
 type CatalogPayload = {
@@ -142,10 +146,55 @@ async function searchOneCatalog(
     fileName: sourceId + "-search.html",
   }, { signal, skipValidation: true });
 
+  // Per-site audio check: a page that parsed into cards but exposes no player,
+  // no media links and no licensed file would only produce silent tracks.
+  const adapter = getCatalogAdapter(
+    sourceId,
+    safeHost(payload.pageUrl),
+    sourceId,
+  );
+  const licensedAudioCount = collection.tracks.filter((track) =>
+    track.sources.some((source) => Boolean(source.mediaUrl)),
+  ).length;
+  const probe = probeCatalogAudio(payload.html, adapter, licensedAudioCount);
+  if (!probe.playable) {
+    return { sourceId, tracks: [], skipped: false, silent: true, reason: probe.reason };
+  }
+
   return { sourceId, tracks: collection.tracks, skipped: false };
 }
 
+function safeHost(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "unknown";
+  }
+}
+
 function toFullTrack(track: ImportedTrack, sourceId: string): FullTrackResult | null {
+  // A licensed direct file plays in the player; everything else keeps the
+  // original site player as an embed.
+  const licensed = track.sources.find((item) => item.mediaUrl && /^https?:\/\//i.test(item.mediaUrl));
+  if (licensed?.mediaUrl) {
+    return {
+      id: track.id + ":" + sourceId,
+      providerId: "catalog-site",
+      providerName: licensed.label + " · прямой поток",
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      durationMs: track.durationMs ?? 0,
+      artworkUrl: track.artworkUrl,
+      sourceUrl: licensed.url,
+      streamUrl: licensed.mediaUrl,
+      playbackKind: "audio",
+      licenseUrl: licensed.licenseUrl,
+      tags: [],
+      fullTrack: true,
+    };
+  }
+
   const source = track.sources.find((item) => item.platform === "mp3-archive" && item.url);
   if (!source || !/^https?:\/\//i.test(source.url)) return null;
 
@@ -213,11 +262,16 @@ export async function searchCatalogNetwork(
 
   const ranked = new Map<string, { track: FullTrackResult; score: number }>();
   let failedCount = 0;
+  let silentCount = 0;
 
   settled.forEach((result) => {
     if (!result) return;
     if (result.status === "rejected") {
       failedCount += 1;
+      return;
+    }
+    if (result.value.silent) {
+      silentCount += 1;
       return;
     }
 
@@ -244,6 +298,11 @@ export async function searchCatalogNetwork(
     failures.push({
       providerId: "catalog-site",
       message: "Каталоги временно не ответили. Проверь подключение источников в настройках.",
+    });
+  } else if (!signal?.aborted && silentCount > 0 && silentCount === sources.length - failedCount && !tracks.length) {
+    failures.push({
+      providerId: "catalog-site",
+      message: "Каталоги ответили, но без доступного плеера или аудиоссылок — такие результаты скрыты.",
     });
   }
 
