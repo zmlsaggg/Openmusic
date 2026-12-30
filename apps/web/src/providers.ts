@@ -1,3 +1,5 @@
+import { scoreTrackMatch } from "./catalog/trackMatching";
+
 export type MusicSourceId =
   | "audius"
   | "jamendo"
@@ -236,18 +238,29 @@ function subsonicEndpoint(baseUrl: string, endpoint: string, params: Record<stri
 }
 
 async function readJson<T>(url: string, signal?: AbortSignal, headers?: HeadersInit): Promise<T> {
-  const response = await fetch(url, {
-    method: "GET",
-    signal,
-    headers: { Accept: "application/json", ...headers },
-    cache: "no-store",
-  });
+  const controller = new AbortController();
+  const abortFromParent = () => controller.abort();
+  if (signal?.aborted) controller.abort();
+  else signal?.addEventListener("abort", abortFromParent, { once: true });
+  const timeout = setTimeout(() => controller.abort(), 6000);
 
-  if (!response.ok) {
-    throw new Error("Источник вернул HTTP " + response.status);
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      signal: controller.signal,
+      headers: { Accept: "application/json", ...headers },
+      cache: "no-store",
+    });
+
+    if (!response.ok) {
+      throw new Error("Источник вернул HTTP " + response.status);
+    }
+
+    return (await response.json()) as T;
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", abortFromParent);
   }
-
-  return (await response.json()) as T;
 }
 
 export async function connectOpenSubsonicSource(
@@ -539,7 +552,7 @@ async function searchInternetArchive(query: string, signal?: AbortSignal): Promi
 
   const response = await readJson<{ response?: { docs?: ArchiveSearchItem[] } }>(url.toString(), signal);
   const items = response.response?.docs ?? [];
-  const settled = await Promise.allSettled(items.slice(0, 8).map((item) => readArchiveTrack(item, signal)));
+  const settled = await Promise.allSettled(items.slice(0, 4).map((item) => readArchiveTrack(item, signal)));
 
   return settled
     .filter((result): result is PromiseFulfilledResult<FullTrackResult | null> => result.status === "fulfilled")
@@ -798,7 +811,7 @@ export function getMusicProviders(): ProviderHealth[] {
       name: "MP3 / community catalogs",
       configured: true,
       state: "ready",
-      detail: "14 priority HTML search adapters · original site player where embedding is allowed",
+      detail: "4 primary HTML sources with fallback catalog tiers · original site player where embedding is allowed",
     },
     {
       id: "custom-url",
@@ -822,12 +835,14 @@ export async function searchFullTrackSources(
   const normalized = query.trim();
   if (normalized.length < 2) return { tracks: [], failures: [] };
 
+  // Fast APIs and user-configured sources are queried first. Internet Archive
+  // is a slower, license-filtered fallback and is skipped when an exact track
+  // is already available from a primary source.
   const tasks: Array<{
     providerId: MusicSourceId;
     run: () => Promise<FullTrackResult[]>;
   }> = [
     { providerId: "audius", run: () => searchAudius(normalized, signal) },
-    { providerId: "internet-archive", run: () => searchInternetArchive(normalized, signal) },
     { providerId: "custom-url", run: async () => searchDirectAudio(normalized) },
   ];
 
@@ -860,6 +875,19 @@ export async function searchFullTrackSources(
     }
   });
 
+  if (!signal?.aborted && !findBestTrackMatchForQuery(normalized, tracks)) {
+    try {
+      tracks.push(...await searchInternetArchive(normalized, signal));
+    } catch (error) {
+      if (!signal?.aborted) {
+        failures.push({
+          providerId: "internet-archive",
+          message: error instanceof Error ? error.message : "Internet Archive временно недоступен",
+        });
+      }
+    }
+  }
+
   return { tracks, failures };
 }
 
@@ -877,29 +905,16 @@ export function findBestTrackMatchForQuery(
   query: string,
   results: FullTrackResult[],
 ): FullTrackResult | null {
-  const queryTerms = fold(query).split(" ").filter((term) => term.length >= 2);
-  if (!queryTerms.length) return null;
+  const ranked = results
+    .map((track) => ({ track, score: scoreTrackMatch(query, track) }))
+    .filter((item) => item.score >= 0.84)
+    .sort((first, second) =>
+      second.score - first.score ||
+      Number(second.track.playbackKind === "audio") - Number(first.track.playbackKind === "audio") ||
+      Number(second.track.durationMs > 0) - Number(first.track.durationMs > 0),
+    );
 
-  const ranked = results.map((track) => {
-    const title = fold(track.title);
-    const artist = fold(track.artist);
-    const combined = title + " " + artist + " " + fold(track.album ?? "");
-    const matched = queryTerms.filter((term) => combined.includes(term));
-    const titleMatches = queryTerms.filter((term) => title.includes(term)).length;
-    const artistMatches = queryTerms.filter((term) => artist.includes(term)).length;
-    const score = matched.length / queryTerms.length;
-    return { track, score, titleMatches, artistMatches, matched: matched.length };
-  });
-
-  ranked.sort((first, second) =>
-    second.score - first.score ||
-    second.titleMatches - first.titleMatches ||
-    second.artistMatches - first.artistMatches,
-  );
-
-  const best = ranked[0];
-  if (!best || best.score < 0.8 || best.titleMatches === 0) return null;
-  return best.track;
+  return ranked[0]?.track ?? null;
 }
 
 export function getEquivalentFullTrackCandidates(

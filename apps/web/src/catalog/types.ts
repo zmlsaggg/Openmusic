@@ -66,6 +66,8 @@ export type SourceImportContext = {
   youtubeApiKey?: string;
   yandexToken?: string;
   signal?: AbortSignal;
+  /** Skip per-card HEAD probes for transient search results. */
+  skipValidation?: boolean;
 };
 
 export type SourceImportResult = {
