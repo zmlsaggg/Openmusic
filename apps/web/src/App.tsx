@@ -564,11 +564,17 @@ export default function App() {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setProviderSearchLoading(true);
-      Promise.all([
-        searchFullTrackSources(query, controller.signal),
-        searchCatalogNetwork(query, catalogAggregatorRef.current, controller.signal),
-      ])
-        .then(([providerResult, catalogResult]) => {
+      searchFullTrackSources(query, controller.signal)
+        .then(async (providerResult) => {
+          // A high-confidence provider match is enough for this query. Avoid
+          // launching the community-catalog fan-out when the exact track is ready.
+          if (findBestTrackMatchForQuery(query, providerResult.tracks)) {
+            return { providerResult, catalogResult: { tracks: [], failures: [] } };
+          }
+          const catalogResult = await searchCatalogNetwork(query, catalogAggregatorRef.current, controller.signal);
+          return { providerResult, catalogResult };
+        })
+        .then(({ providerResult, catalogResult }) => {
           const mergedResult: ProviderSearchResult = {
             tracks: [...providerResult.tracks, ...catalogResult.tracks],
             failures: [...providerResult.failures, ...catalogResult.failures],
