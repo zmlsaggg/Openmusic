@@ -806,7 +806,7 @@ export default function App() {
       (track.playbackKind === "audio" ? 4 : track.playbackKind === "youtube" || track.playbackKind === "soundcloud" ? 3 : 2) +
       (track.durationMs > 0 ? 0.1 : 0) +
       (track.licenseName ? 0.02 : 0);
-    for (const track of displayProviderTracks) {
+    for (const track of providerResults.tracks) {
       const key = track.artist.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim() +
         "::" + track.title.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim();
       const previous = unique.get(key);
@@ -817,7 +817,7 @@ export default function App() {
 
   const searchArtists = useMemo(() => {
     const grouped = new Map<string, { name: string; artworkUrl?: string; trackCount: number }>();
-    for (const track of providerResults.tracks) {
+    for (const track of displayProviderTracks) {
       const name = track.artist.trim();
       if (!name) continue;
       const key = name.toLocaleLowerCase();
