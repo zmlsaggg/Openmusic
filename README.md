@@ -115,7 +115,7 @@ npm run desktop:build
 
 ## Mobile builds
 
-OpenMusic now has Tauri 2 Android and iOS build commands plus a GitHub Actions workflow for APK/IPA artifacts. Android APK builds run without Apple credentials. A distributable iOS IPA requires Apple signing assets; see [mobile build instructions](docs/mobile-builds.md).
+OpenMusic has a Tauri 2 Android build command and a GitHub Actions workflow that uploads a universal APK. iOS packaging is paused for now; see [Android build instructions](docs/mobile-builds.md).
 
 ## Project docs
 
