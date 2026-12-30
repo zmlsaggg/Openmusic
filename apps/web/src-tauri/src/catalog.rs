@@ -236,7 +236,7 @@ fn robots_allows(robots: &str, path: &str) -> bool {
     best.map(|(_, allowed)| allowed).unwrap_or(true)
 }
 
-fn find_search_form(html: &str, base: &Url, allowed_host: &str) -> Option<(Url, Method, Vec<(String, String)>)> {
+fn find_search_form(html: &str, base: &Url, allowed_host: &str, query: &str) -> Option<(Url, Method, Vec<(String, String)>)> {
     let document = Html::parse_document(html);
     let form_selector = Selector::parse("form").ok()?;
     let input_selector = Selector::parse("input").ok()?;
@@ -294,7 +294,7 @@ fn find_search_form(html: &str, base: &Url, allowed_host: &str) -> Option<(Url, 
         }
 
         let action = form.value().attr("action").unwrap_or(base.as_str());
-        let target = base.join(action).ok()?;
+        let Ok(target) = base.join(action) else { continue; };
         let target_host = target.host_str().unwrap_or_default();
         if !host_matches(target_host, allowed_host) || !matches!(target.scheme(), "http" | "https") {
             continue;
@@ -316,7 +316,7 @@ fn find_search_form(html: &str, base: &Url, allowed_host: &str) -> Option<(Url, 
         }
         params.push((
             query_input.value().attr("name").unwrap_or("q").to_string(),
-            String::new(),
+            query.to_string(),
         ));
 
         let candidate = (score, target, method, params);
@@ -325,12 +325,7 @@ fn find_search_form(html: &str, base: &Url, allowed_host: &str) -> Option<(Url, 
         }
     }
 
-    best.map(|(_, url, method, mut params)| {
-        if let Some((_, query)) = params.last_mut() {
-            *query = String::new();
-        }
-        (url, method, params)
-    })
+    best.map(|(_, url, method, params)| (url, method, params))
 }
 
 async fn fetch_search_page(
@@ -338,20 +333,12 @@ async fn fetch_search_page(
     url: Url,
     method: Method,
     params: &[(String, String)],
-    query: &str,
     site: CatalogSite,
 ) -> Result<(String, String), String> {
-    let all_params: Vec<(String, String)> = params
-        .iter()
-        .map(|(key, value)| {
-            if value.is_empty() { (key.clone(), query.to_string()) } else { (key.clone(), value.clone()) }
-        })
-        .collect();
-
     let request = if method == Method::POST {
-        client.post(url).form(&all_params)
+        client.post(url).form(params)
     } else {
-        client.get(url).query(&all_params)
+        client.get(url).query(params)
     }
     .header("Accept", "text/html,application/xhtml+xml");
 
@@ -431,14 +418,14 @@ pub async fn search_catalog(source_id: String, query: String) -> Result<CatalogS
     };
 
     let base = Url::parse(site.origin).map_err(|error| format!("Некорректный адрес источника: {error}"))?;
-    let (search_url, method, params) = find_search_form(&preflight.homepage, &base, site.host)
+    let (search_url, method, params) = find_search_form(&preflight.homepage, &base, site.host, query)
         .ok_or_else(|| "На главной странице не найдена публичная форма поиска.".to_string())?;
 
     if !robots_allows(&preflight.robots, search_url.path()) {
         return Err("Поиск по этому адресу запрещён правилами robots.txt.".to_string());
     }
 
-    let (page_url, html) = fetch_search_page(&client, search_url, method, &params, query, site).await?;
+    let (page_url, html) = fetch_search_page(&client, search_url, method, &params, site).await?;
 
     Ok(CatalogSearchPayload {
         source_id,
