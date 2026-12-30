@@ -580,7 +580,7 @@ export default function App() {
   }, [volumePercent]);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isTauri() || !/Windows/i.test(navigator.userAgent)) return;
     let active = true;
 
     const checkForReleaseUpdate = async () => {
@@ -629,7 +629,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isTauri() || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return;
     let active = true;
     void TrayIcon.getById("openmusic-tray")
       .then((tray) => { if (active) trayRef.current = tray; })
