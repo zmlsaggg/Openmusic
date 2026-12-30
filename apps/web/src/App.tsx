@@ -866,21 +866,25 @@ export default function App() {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setProviderSearchLoading(true);
-      searchFullTrackSources(query, controller.signal)
-        .then(async (providerResult) => {
-          const catalogResult = await searchCatalogNetwork(
-            query,
-            catalogAggregatorRef.current,
-            controller.signal,
-            enabledCatalogSources,
-          );
-          return { providerResult, catalogResult };
-        })
-        .then(({ providerResult, catalogResult }) => {
+      const providerPromise = searchFullTrackSources(query, controller.signal);
+      const catalogPromise = searchCatalogNetwork(
+        query,
+        catalogAggregatorRef.current,
+        controller.signal,
+        enabledCatalogSources,
+      );
+
+      providerPromise.then((providerResult) => {
+        if (!controller.signal.aborted) setProviderResults(providerResult);
+      });
+
+      Promise.all([providerPromise, catalogPromise])
+        .then(([providerResult, catalogResult]) => {
           const mergedResult: ProviderSearchResult = {
             tracks: [...providerResult.tracks, ...catalogResult.tracks],
             failures: [...providerResult.failures, ...catalogResult.failures],
           };
+          if (controller.signal.aborted) return;
           setProviderResults(mergedResult);
           if (autoPlayQueryRef.current === query.trim()) {
             autoPlayQueryRef.current = null;
@@ -898,7 +902,7 @@ export default function App() {
           if (!controller.signal.aborted) {
             setProviderResults({
               tracks: [],
-              failures: [{ providerId: "audius", message: error instanceof Error ? error.message : "Ошибка поиска" }],
+              failures: [{ providerId: "catalog-site", message: error instanceof Error ? error.message : "Ошибка поиска" }],
             });
           }
         })
