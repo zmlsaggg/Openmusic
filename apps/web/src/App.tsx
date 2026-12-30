@@ -801,6 +801,20 @@ export default function App() {
   const selectedImportedArtist = importedArtists.find(
     (artist) => artist.name.toLocaleLowerCase() === selectedArtistName.toLocaleLowerCase(),
   );
+  const displayProviderTracks = useMemo(() => {
+    const unique = new Map<string, FullTrackResult>();
+    const quality = (track: FullTrackResult) =>
+      (track.playbackKind === "audio" ? 4 : track.playbackKind === "youtube" || track.playbackKind === "soundcloud" ? 3 : 2) +
+      (track.durationMs > 0 ? 0.1 : 0) +
+      (track.licenseName ? 0.02 : 0);
+    for (const track of displayProviderTracks) {
+      const key = track.artist.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim() +
+        "::" + track.title.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim();
+      const previous = unique.get(key);
+      if (!previous || quality(track) > quality(previous)) unique.set(key, track);
+    }
+    return [...unique.values()];
+  }, [providerResults.tracks]);
 
   const searchArtists = useMemo(() => {
     const grouped = new Map<string, { name: string; artworkUrl?: string; trackCount: number }>();
@@ -823,13 +837,13 @@ export default function App() {
     })).sort((first, second) =>
       second.totalPopularity - first.totalPopularity || second.trackCount - first.trackCount
     );
-  }, [providerResults.tracks, importedArtists]);
+  }, [displayProviderTracks, importedArtists]);
 
   const selectedSearchArtistTracks = useMemo(
-    () => providerResults.tracks.filter((track) =>
+    () => displayProviderTracks.filter((track) =>
       track.artist.trim().toLocaleLowerCase() === selectedArtistName.trim().toLocaleLowerCase()
     ),
-    [providerResults.tracks, selectedArtistName],
+    [displayProviderTracks, selectedArtistName],
   );
 
   const selectedTrack = tracks.find((track) => track.id === selectedTrackId) ?? tracks[0];
@@ -2019,9 +2033,9 @@ export default function App() {
                   {providerSearchLoading && <span className="provider-count">Поиск…</span>}
                 </div>
                 {filteredTracks.length > 0 && renderTrackRows(filteredTracks)}
-                {providerResults.tracks.length > 0 && (
+                {displayProviderTracks.length > 0 && (
                   <div className="provider-track-list">
-                    {providerResults.tracks.map((track) => (
+                    {displayProviderTracks.map((track) => (
                       <ProviderTrackRow
                         key={track.providerId + ":" + track.id}
                         track={track}
@@ -2034,7 +2048,7 @@ export default function App() {
                 {providerSearchLoading && query.trim().length >= 2 && (
                   <div className="provider-loading"><span className="loading-spinner" /> Ищем треки…</div>
                 )}
-                {!providerSearchLoading && query.trim().length >= 2 && filteredTracks.length === 0 && providerResults.tracks.length === 0 && (
+                {!providerSearchLoading && query.trim().length >= 2 && filteredTracks.length === 0 && displayProviderTracks.length === 0 && (
                   <div className="provider-empty">Ничего не найдено</div>
                 )}
                 {!query.trim() && filteredTracks.length === 0 && renderTrackRows(filteredTracks)}
