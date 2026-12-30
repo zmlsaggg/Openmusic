@@ -63,8 +63,25 @@ The Wave is a hybrid recommender (`apps/web/src/recommendations.ts`), not a shuf
 - **Co-occurrence** — playlist and session co-occurrence adds material that travelled with the tracks you actually keep.
 - **Radio transitions** — the **Радио** mode walks the similarity graph from the current seed, re-seeding each step so consecutive tracks stay coherent.
 - **MMR re-ranking** — diversity, artist spacing and controlled exploration stop the queue from becoming one artist on repeat.
+- **Listening depth** — completed plays, long dwell sessions and early skips are recorded as separate weighted events, so a track that keeps someone for two minutes counts more than one that was skipped after ten seconds.
 
-Every row carries a human-readable reason (`похоже на …`, `рядом в плейлисте …`, `новое для тебя`) derived from the features that actually drove its score. The pool combines the built-in catalogue with live, keyless Audius trending tracks (`apps/web/src/liveCatalog.ts`), which ship real artwork and playable full streams, so the queue is not limited to hardcoded demo entries.
+The wave lives in the centre of the home page instead of a separate tab. One play button starts a continuous station, and the mode switch is a real ranking switch: **Волна**, **Ваш вкус**, **Открытия**, **Проверенное** and **Радио** re-weight taste similarity, artist affinity, popularity, exploration and novelty. `#/wave` still works and simply opens the home wave block.
+
+Every row carries a human-readable reason (`похоже на …`, `рядом в плейлисте …`, `новое для тебя`) derived from the features that actually drove its score.
+
+## Charts and the home shelves
+
+Home shelves are not hardcoded. `functions/api/charts.ts` aggregates keyless public charts behind a same-origin endpoint, mirrored by a Vite dev middleware:
+
+- **Мир** — Deezer's public chart (with 30-second preview URLs).
+- **Страна** — Apple's `most-played` storefront feed for the listener's own country, detected once via keyless IP geolocation (`apps/web/src/locale.ts`) and switchable on the charts page.
+- **Жанры** — Deezer genre charts (pop, hip-hop, rock, dance, R&B, alternative, electronic, metal, jazz, classical, reggae, folk, soul, latin, soundtracks).
+
+The pool also includes live, keyless Audius trending tracks (`apps/web/src/liveCatalog.ts`), which ship real artwork and playable full streams. Chart rows resolve a playable source on click and fall back to a 30-second public preview (`/api/preview`) only when no full source exists.
+
+## Playability checks
+
+Provider search no longer hands the player URLs that cannot play. `apps/web/src/playability.ts` probes every audio candidate during the search request itself with a muted, metadata-only `HTMLAudioElement` (not subject to CORS), drops dead streams, ranks verified ones first and reports how many were checked. Playback failures are remembered for the session, so the fallback chain skips them instantly. Embedded YouTube/SoundCloud/site players are left untouched.
 
 ## Cover artwork
 

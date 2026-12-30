@@ -25,6 +25,9 @@ import {
   ShieldCheck,
   Radio,
   SlidersHorizontal,
+  Sparkles,
+  Compass,
+  Globe,
   ThumbsDown,
   Trash2,
   Waves,
@@ -32,8 +35,11 @@ import {
   X,
 } from "lucide-react";
 import { useArtwork } from "./artwork";
-import { buildRadioQueue, getTasteTags, recommendTracks, type ListeningEvent } from "./recommendations";
+import { buildRadioQueue, getTasteTags, recommendTracks, type ListeningEvent, type WaveMode } from "./recommendations";
 import { fetchLiveRadioTracks, getCachedLiveRadioTracks, type LiveRadioTrack } from "./liveCatalog";
+import { markAudioDead, markAudioPlayable } from "./playability";
+import { CHART_GENRES, fetchChartFeed, getCachedChartFeed, resolvePreviewUrl, type ChartEntry } from "./chartsFeed";
+import { countryName, detectCountry, getSavedCountry, saveCountry, type CountryInfo } from "./locale";
 import {
   formatDuration,
   findBestTrackMatchForQuery,
@@ -292,6 +298,32 @@ const moodFilters = [
   { id: "calm", label: "Спокойное" },
   { id: "energetic", label: "Энергичное" },
   { id: "melancholic", label: "Меланхоличное" },
+];
+
+const WAVE_MODES: Array<{ id: WaveMode; label: string; hint: string; icon: typeof Waves }> = [
+  { id: "for-you", label: "Волна", hint: "Баланс вкуса и новинок", icon: Waves },
+  { id: "taste", label: "Ваш вкус", hint: "Максимально близко к тому, что ты любишь", icon: Heart },
+  { id: "discover", label: "Открытия", hint: "Новые артисты и редкие треки", icon: Compass },
+  { id: "familiar", label: "Проверенное", hint: "Артисты, к которым ты возвращаешься", icon: Sparkles },
+  { id: "radio", label: "Радио", hint: "Непрерывная цепочка от текущего трека", icon: Radio },
+];
+
+/** Map a chart genre to the app's mood vocabulary so the wave can use it. */
+function chartGenreMoods(genre: string): string[] {
+  const value = genre.toLocaleLowerCase();
+  const moods: string[] = [];
+  if (/rap|hip-hop|hip hop|trap/.test(value)) moods.push("energetic");
+  if (/dance|electronic|electro|house|techno/.test(value)) moods.push("energetic");
+  if (/metal|rock|punk/.test(value)) moods.push("energetic");
+  if (/ambient|classical|jazz|soul|r&b/.test(value)) moods.push("calm");
+  if (/folk|singer/.test(value)) moods.push("dreamy");
+  if (/pop|alternative|indie/.test(value)) moods.push("night");
+  return moods;
+}
+
+const COUNTRY_CHOICES = [
+  "ru", "fi", "us", "gb", "de", "fr", "se", "no", "dk", "ee", "lv", "lt", "pl", "ua",
+  "kz", "by", "es", "it", "nl", "pt", "tr", "ca", "au", "jp", "kr", "br", "mx", "in", "ae",
 ];
 
 function readRoute(): Route {
@@ -578,10 +610,20 @@ export default function App() {
   );
   const [chartRevision, setChartRevision] = useState(0);
   const [chartSnapshot, setChartSnapshot] = useState<FanChartSnapshot>(() => loadLocalFanChart());
-  const [radioMode, setRadioMode] = useState<"wave" | "radio">("wave");
+  const [waveMode, setWaveMode] = useState<WaveMode>(() => readStorage<WaveMode>("openmusic:wave-mode", "for-you"));
   const [radioEvents, setRadioEvents] = useState<ListeningEvent[]>(() => readStorage("openmusic:radio-events", []));
   const [liveTracks, setLiveTracks] = useState<LiveRadioTrack[]>(() => getCachedLiveRadioTracks());
   const [radioSeedId, setRadioSeedId] = useState<string>(tracks[0].id);
+  const [country, setCountry] = useState<CountryInfo>(() => getSavedCountry() ?? { code: "us", name: countryName("us"), source: "fallback" });
+  const [worldChart, setWorldChart] = useState<ChartEntry[]>(() => getCachedChartFeed("world", getSavedCountry()?.code ?? "us")?.tracks ?? []);
+  const [localChart, setLocalChart] = useState<ChartEntry[]>([]);
+  const [chartScope, setChartScope] = useState<"world" | "local">("world");
+  const [chartGenre, setChartGenre] = useState("");
+  const [chartFeed, setChartFeed] = useState<ChartEntry[]>([]);
+  const [chartFeedLoading, setChartFeedLoading] = useState(false);
+  const [openMusicChart, setOpenMusicChart] = useState(false);
+  const wavePlayRef = useRef(false);
+  const playbackWatchRef = useRef<{ trackId: string; startedAt: number; maxSeconds: number; recorded: boolean } | null>(null);
 
   useEffect(() => {
     const syncRoute = () => setRoute(readRoute());
@@ -605,12 +647,82 @@ export default function App() {
   useEffect(() => writeStorage("openmusic:volume", volumePercent), [volumePercent]);
   useEffect(() => writeStorage("openmusic:imported-collections", importedCollections), [importedCollections]);
   useEffect(() => writeStorage("openmusic:radio-events", radioEvents), [radioEvents]);
+  useEffect(() => writeStorage("openmusic:wave-mode", waveMode), [waveMode]);
+
+  // `#/wave` is no longer a separate page: it opens the home wave block.
   useEffect(() => {
-    if (route.page !== "wave" && route.page !== "discover") return;
+    if (route.page !== "wave") return;
+    const jump = () => {
+      const target = document.getElementById("wave");
+      if (target && typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    };
+    const timer = window.setTimeout(jump, 120);
+    return () => window.clearTimeout(timer);
+  }, [route.page, route.page === "wave"]);
+
+  // Country drives the local chart shelf: saved override, then IP geo, then locale.
+  useEffect(() => {
+    let active = true;
+    void detectCountry().then((detected) => {
+      if (active) setCountry(detected);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (route.page !== "wave" && route.page !== "discover" && route.page !== "charts") return;
     void fetchLiveRadioTracks().then((loaded) => {
       if (loaded.length) setLiveTracks(loaded);
     });
   }, [route.page]);
+
+  // Home shelves: world and local charts, refreshed when the country resolves.
+  useEffect(() => {
+    let active = true;
+    const cached = getCachedChartFeed("world", country.code);
+    if (cached?.tracks.length) setWorldChart(cached.tracks);
+    void fetchChartFeed({ scope: "world", country: country.code, limit: 24 }).then((feed) => {
+      if (active && feed.tracks.length) setWorldChart(feed.tracks);
+    });
+    return () => {
+      active = false;
+    };
+  }, [country.code]);
+
+  useEffect(() => {
+    let active = true;
+    const cached = getCachedChartFeed("local", country.code);
+    if (cached?.tracks.length) setLocalChart(cached.tracks);
+    void fetchChartFeed({ scope: "local", country: country.code, limit: 24 }).then((feed) => {
+      if (active && feed.tracks.length) setLocalChart(feed.tracks);
+    });
+    return () => {
+      active = false;
+    };
+  }, [country.code]);
+
+  // Charts tab feed follows its own scope / genre selection.
+  useEffect(() => {
+    if (route.page !== "charts" || openMusicChart) return;
+    let active = true;
+    setChartFeedLoading(true);
+    const cached = getCachedChartFeed(chartScope, country.code, chartGenre, 40);
+    if (cached?.tracks.length) setChartFeed(cached.tracks);
+    void fetchChartFeed({ scope: chartScope, country: country.code, genre: chartGenre, limit: 40 })
+      .then((feed) => {
+        if (active) setChartFeed(feed.tracks);
+      })
+      .finally(() => {
+        if (active) setChartFeedLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [route.page, chartScope, chartGenre, country.code, openMusicChart]);
   useEffect(() => { streamStatusRef.current = streamStatus; }, [streamStatus]);
   useEffect(() => { currentFullTrackRef.current = currentFullTrack; }, [currentFullTrack]);
   useEffect(() => {
@@ -846,8 +958,6 @@ export default function App() {
     return sourceTracks.filter((track) => track.artist.trim().toLocaleLowerCase() === artist);
   }, [artistProfileTracks, displayProviderTracks, selectedArtistName]);
 
-  const selectedTrack = tracks.find((track) => track.id === selectedTrackId) ?? tracks[0];
-  const selectedVariant = selectedTrack.variants.find((variant) => variant.id === selectedVariantId) ?? selectedTrack.variants[0];
   const currentPlaylist = playlists.find((playlist) => playlist.id === route.playlistId);
   const page: Page = route.page === "playlist" && !currentPlaylist ? "playlists" : route.page;
   const activePage = page === "playlist" ? "playlists" : page;
@@ -958,11 +1068,6 @@ export default function App() {
 
   useEffect(() => writeStorage("openmusic:provider-startup-ms", providerStartupMs), [providerStartupMs]);
 
-  const likedTracks = tracks.filter((track) => likedIds.includes(track.id));
-  const recentTracks = recentIds.map((id) => tracks.find((track) => track.id === id)).filter((track): track is Track => Boolean(track));
-  const playlistTrackIds = playlists.flatMap((playlist) => playlist.trackIds);
-  const playlistTracks = (currentPlaylist?.trackIds ?? []).map((id) => tracks.find((track) => track.id === id)).filter((track): track is Track => Boolean(track));
-
   const liveTrackById = useMemo(() => new Map(liveTracks.map((item) => [item.id, item])), [liveTracks]);
 
   const liveDemoTracks: Track[] = useMemo(() => liveTracks.map((item) => ({
@@ -985,7 +1090,79 @@ export default function App() {
     }],
   })), [liveTracks]);
 
-  const waveCatalogue = useMemo(() => [...tracks, ...liveDemoTracks], [liveDemoTracks]);
+  const chartEntries = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: ChartEntry[] = [];
+    for (const entry of [...worldChart, ...localChart]) {
+      const key = (entry.artist + "::" + entry.title).toLocaleLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(entry);
+    }
+    return merged;
+  }, [worldChart, localChart]);
+
+  const chartTrackById = useMemo(() => {
+    const map = new Map<string, ChartEntry>();
+    for (const entry of chartEntries) {
+      map.set("chart:" + entry.source + ":" + entry.id, entry);
+    }
+    return map;
+  }, [chartEntries]);
+
+  const chartTracks: Track[] = useMemo(() => chartEntries.map((entry) => {
+    const id = "chart:" + entry.source + ":" + entry.id;
+    const genres = entry.genres.map((genre) => genre.toLocaleLowerCase());
+    return {
+      id,
+      title: entry.title,
+      artist: entry.artist,
+      album: entry.album ?? "",
+      year: new Date().getFullYear(),
+      artworkUrl: entry.artworkUrl ?? "",
+      tags: genres,
+      moods: genres.flatMap(chartGenreMoods),
+      popularity: Math.max(20, Math.min(100, 100 - (entry.rank - 1) * 2)),
+      variants: [{
+        id: id + ":play",
+        name: "Чарт №" + entry.rank,
+        provider: entry.source === "apple" ? "Apple Music · чарт" : "Deezer · чарт",
+        format: "Full",
+        duration: entry.durationMs ? formatDuration(entry.durationMs) : "—",
+        access: "External",
+      }],
+    };
+  }), [chartEntries]);
+
+  const chartTrackMap = useMemo(() => new Map(chartTracks.map((track) => [track.id, track])), [chartTracks]);
+
+  /**
+   * The wave pool is built from real, current music: public charts, live
+   * trending uploads, and the demo catalogue only as a cold-start fallback or
+   * for tracks the listener actually touched.
+   */
+  const waveCatalogue = useMemo(() => {
+    const primary = [...chartTracks, ...liveDemoTracks];
+    const touchedDemo = tracks.filter((track) => likedIds.includes(track.id) || recentIds.includes(track.id));
+    const merged = primary.length >= 8 ? [...primary, ...touchedDemo] : [...primary, ...tracks];
+    const seen = new Set<string>();
+    return merged.filter((track) => {
+      if (seen.has(track.id)) return false;
+      seen.add(track.id);
+      return true;
+    });
+  }, [chartTracks, liveDemoTracks, likedIds, recentIds]);
+  const likedTracks = waveCatalogue.filter((track) => likedIds.includes(track.id));
+  const recentTracks = recentIds.map((id) => waveCatalogue.find((track) => track.id === id)).filter((track): track is Track => Boolean(track));
+  const playlistTrackIds = playlists.flatMap((playlist) => playlist.trackIds);
+  const playlistTracks = (currentPlaylist?.trackIds ?? []).map((id) => waveCatalogue.find((track) => track.id === id)).filter((track): track is Track => Boolean(track));
+
+  const selectedTrack = waveCatalogue.find((track) => track.id === selectedTrackId)
+    ?? tracks.find((track) => track.id === selectedTrackId)
+    ?? waveCatalogue[0]
+    ?? tracks[0];
+  const selectedVariant = selectedTrack.variants.find((variant) => variant.id === selectedVariantId) ?? selectedTrack.variants[0];
+
   const waveCandidates = useMemo(
     () => waveCatalogue.map((track) => ({
       id: track.id,
@@ -1012,8 +1189,12 @@ export default function App() {
   }), [likedIds, recentIds, dislikedIds, playlistTrackIds.join("|"), importedLocalPlays, playlists, radioEvents]);
 
   const recommendations = useMemo(() => {
-    const seed = waveCatalogue.some((track) => track.id === radioSeedId) ? radioSeedId : selectedTrack.id;
-    if (radioMode === "radio") {
+    const seed = waveCatalogue.some((track) => track.id === radioSeedId)
+      ? radioSeedId
+      : recentIds.find((id) => waveCatalogue.some((track) => track.id === id))
+        ?? waveCatalogue[0]?.id
+        ?? selectedTrack.id;
+    if (waveMode === "radio") {
       return buildRadioQueue(waveCandidates, waveSignals, {
         mood,
         limit: 18,
@@ -1026,18 +1207,15 @@ export default function App() {
       limit: 18,
       rotation,
       mode: "wave",
+      waveMode,
       seedTrackId: seed,
     });
-  }, [waveCandidates, waveSignals, waveCatalogue, radioMode, radioSeedId, selectedTrack.id, mood, rotation]);
+  }, [waveCandidates, waveSignals, waveCatalogue, waveMode, radioSeedId, selectedTrack.id, mood, rotation]);
 
   const tasteTags = useMemo(
     () => getTasteTags(waveCandidates, waveSignals),
     [waveCandidates, waveSignals],
   );
-  const hasImportedWaveProfile = importedCatalogTracks.some((track) =>
-    likedIds.includes(track.id) || track.localPlays > 0 || (importedLocalPlays[track.id] ?? 0) > 0,
-  );
-  const hasPersonalWaveProfile = tasteTags.length > 0 || hasImportedWaveProfile || radioEvents.length > 0;
 
   const importedWaveRecommendations = useMemo(() => {
     const importedPool = importedCatalogTracks.map((track) => ({
@@ -1224,6 +1402,7 @@ export default function App() {
           });
         });
 
+        if (candidate.playbackKind === "audio" || !candidate.playbackKind) markAudioPlayable(candidate.streamUrl);
         if (candidate.providerId !== "audius") {
           recordProviderStartup(candidate.providerId, performance.now() - startedAt);
         }
@@ -1234,6 +1413,7 @@ export default function App() {
         recordChartView(candidate);
         return;
       } catch (error) {
+        if ((candidate.playbackKind ?? "audio") === "audio") markAudioDead(candidate.streamUrl);
         lastError = error instanceof Error ? error.message : "Не удалось открыть источник";
       }
     }
@@ -1242,10 +1422,35 @@ export default function App() {
     setStreamMessage("Не удалось подключиться к источникам: " + lastError);
   }
 
-  function selectDemoTrack(track: Track) {
-    if (currentFullTrack && playbackDuration > 0 && playbackTime / playbackDuration < 0.72) {
-      recordListeningEvent(selectedTrack.id, "skip", playbackTime / playbackDuration);
+  /**
+   * Turn the playback that just ended into a taste signal: a completed listen,
+   * a long session on the track, or a skip. These events feed the wave.
+   */
+  function finalizePlaybackSignal() {
+    const watch = playbackWatchRef.current;
+    if (!watch || watch.recorded) return;
+    watch.recorded = true;
+    const listened = watch.maxSeconds;
+    if (listened < 4) return;
+    const duration = playbackDuration || 0;
+    const ratio = duration > 0 ? Math.min(1, listened / duration) : 0;
+    if (ratio >= 0.95) {
+      recordListeningEvent(watch.trackId, "finish", 1);
+      return;
     }
+    if (listened >= 45 || ratio >= 0.6) {
+      recordListeningEvent(watch.trackId, "dwell", ratio);
+      return;
+    }
+    recordListeningEvent(watch.trackId, "skip", ratio);
+  }
+
+  function beginPlaybackWatch(trackId: string) {
+    playbackWatchRef.current = { trackId, startedAt: Date.now(), maxSeconds: 0, recorded: false };
+  }
+
+  function selectDemoTrack(track: Track) {
+    finalizePlaybackSignal();
     audioRef.current?.pause();
     setRadioSeedId(track.id);
     recordListeningEvent(track.id, "play");
@@ -1587,7 +1792,99 @@ export default function App() {
   }
 
   function selectTrack(track: Track, _variant: Variant) {
+    const chartEntry = chartTrackById.get(track.id);
+    if (chartEntry) {
+      void playChartEntryTrack(chartEntry);
+      return;
+    }
     selectDemoTrack(track);
+  }
+
+  /**
+   * Chart rows have no stream of their own. Resolve one through the providers —
+   * which now probe playability before returning — and only fall back to the
+   * public 30-second preview when no full source can be played.
+   */
+  async function playChartEntryTrack(entry: ChartEntry) {
+    const trackId = "chart:" + entry.source + ":" + entry.id;
+    finalizePlaybackSignal();
+    audioRef.current?.pause();
+    setSelectedTrackId(trackId);
+    setSelectedVariantId(trackId + ":play");
+    setRadioSeedId(trackId);
+    setRecentIds((items) => [trackId, ...items.filter((id) => id !== trackId)].slice(0, 40));
+    setYoutubeTrack(null);
+    setSoundCloudTrack(null);
+    setCatalogSiteTrack(null);
+    recordListeningEvent(trackId, "play");
+    setStreamStatus("connecting");
+    setStreamMessage("Ищем полный поток: " + entry.title);
+    beginPlaybackWatch(trackId);
+
+    const term = entry.artist + " " + entry.title;
+    try {
+      const result = await searchFullTrackSources(term);
+      setProviderResults(result);
+      const candidate = findBestTrackMatchForQuery(term, result.tracks);
+      if (candidate) {
+        await playFullTrack(candidate, result.tracks);
+        return;
+      }
+    } catch {
+      // Fall through to the preview fallback below.
+    }
+
+    const previewUrl = entry.previewUrl ?? await resolvePreviewUrl(entry.artist, entry.title);
+    if (previewUrl) {
+      const preview: FullTrackResult = {
+        id: "preview:" + entry.id,
+        providerId: "catalog-site",
+        providerName: "Предпросмотр · 30 секунд",
+        title: entry.title,
+        artist: entry.artist,
+        album: entry.album,
+        durationMs: 30000,
+        artworkUrl: entry.artworkUrl ?? undefined,
+        sourceUrl: entry.link ?? "https://music.apple.com",
+        streamUrl: previewUrl,
+        playbackKind: "audio",
+        tags: entry.genres,
+        fullTrack: true,
+      };
+      await playFullTrack(preview, [preview]);
+      return;
+    }
+
+    setStreamStatus("error");
+    setStreamMessage("Для этого трека не нашлось доступного потока");
+  }
+
+  function playWaveTrack(track: Track) {
+    wavePlayRef.current = true;
+    selectTrack(track, track.variants[0]);
+  }
+
+  function startWavePlayback() {
+    if (streamStatus === "playing") {
+      togglePlayback();
+      return;
+    }
+    wavePlayRef.current = true;
+    const next = recommendedTracks.find((track) => track.id !== selectedTrackId) ?? recommendedTracks[0];
+    if (next) selectTrack(next, next.variants[0]);
+  }
+
+  function playNextWaveTrack() {
+    const next = recommendedTracks.find((track) => track.id !== selectedTrackId);
+    if (!next) return false;
+    wavePlayRef.current = true;
+    selectTrack(next, next.variants[0]);
+    return true;
+  }
+
+  function selectWaveMode(nextMode: WaveMode) {
+    setWaveMode(nextMode);
+    setRotation((value) => value + 1);
   }
 
   function recordListeningEvent(trackId: string, type: ListeningEvent["type"], positionRatio?: number) {
@@ -1596,7 +1893,7 @@ export default function App() {
   }
 
   function toggleLike(trackId: string) {
-    const track = tracks.find((item) => item.id === trackId);
+    const track = tracks.find((item) => item.id === trackId) ?? waveCatalogue.find((item) => item.id === trackId);
     const shouldLike = !likedIds.includes(trackId);
     setLikedIds((items) => shouldLike ? [trackId, ...items] : items.filter((id) => id !== trackId));
     setDislikedIds((items) => items.filter((id) => id !== trackId));
@@ -1729,11 +2026,13 @@ export default function App() {
   }
 
   const recommendationReasons = new Map(recommendations.map((item) => [item.track.id, item.reason]));
+  const activeWaveMode = WAVE_MODES.find((mode) => mode.id === waveMode) ?? WAVE_MODES[0];
   const recommendedTracks = recommendations
     .map((item) => waveCatalogue.find((track) => track.id === item.track.id))
     .filter((track): track is Track => Boolean(track));
-  const quickPicks = recommendedTracks.slice(0, 6);
-  const moodPicks = recommendedTracks.filter((track) => track.id !== radioSeedId).slice(0, 8);
+  const waveNow = currentFullTrack
+    ? { title: currentFullTrack.title, artist: currentFullTrack.artist, artworkUrl: currentFullTrack.artworkUrl ?? "" }
+    : recommendedTracks[0] ?? selectedTrack;
 
   return (
     <div className="app-shell">
@@ -1772,12 +2071,6 @@ export default function App() {
         </nav>
 
         <div className="sidebar-bottom">
-          {tasteTags.length > 0 && (
-            <div className="taste-card">
-              <div className="taste-card-head"><SlidersHorizontal size={14} /> ВАШ ВКУС</div>
-              <div className="taste-tags">{tasteTags.slice(0, 3).map((tag) => <span key={tag}>{tag}</span>)}</div>
-            </div>
-          )}
           <button className="profile profile-button" onClick={() => { window.location.hash = "#/settings"; }} aria-label="Открыть профиль и источники">
             <div className="profile-avatar">{(profileName.trim()[0] || "O").toLocaleUpperCase()}</div>
             <div><strong>{profileName.trim() || "Гость"}</strong><span>Профиль и источники</span></div>
@@ -1837,133 +2130,120 @@ export default function App() {
         </header>
 
         <div className="content">
-          {page === "discover" && (
+          {(page === "discover" || page === "wave") && (
             <>
-              <section className="hero-banner">
-                <div className="hero-copy">
-                  <div className="home-greeting">ПРИВЕТ, {profileName.trim() || "Гость"}</div>
-                  <h1>Музыка<br /><em>в твоём ритме.</em></h1>
-                  <p>Подборки, новые версии и треки, которые могут тебе понравиться.</p>
-                  <div className="hero-actions">
-                    <a className="hero-primary" href="#/wave"><Waves size={16} /> Моя волна</a>
-                    <a className="hero-secondary" href="#/search">Найти музыку <ArrowRight size={15} /></a>
-                  </div>
-                </div>
-                <div className="hero-art" aria-hidden="true">
-                  {quickPicks.slice(0, 4).map((track) => (
-                    <img className="hero-art-cover" key={track.id} src={track.artworkUrl} alt="" loading="eager" />
-                  ))}
-                </div>
-              </section>
-
-              {chartSnapshot.entries[0] && (
-                <section className="fan-chart-feature">
-                  <div className="fan-chart-feature-cover">
-                    <RemoteCover artist={chartSnapshot.entries[0].artist} title={chartSnapshot.entries[0].title} knownUrl={chartSnapshot.entries[0].artworkUrl} />
-                  </div>
-                  <div className="fan-chart-feature-copy">
-                    <span><Trophy size={13} /> ЛИДЕР МЕСЯЦА</span>
-                    <h2>{censorExplicitText(chartSnapshot.entries[0].title)}</h2>
-                    <p>{censorExplicitText(chartSnapshot.entries[0].artist)}</p>
-                    <small>{chartSnapshot.entries[0].score.toLocaleString("ru-RU")} очков · {chartSnapshot.entries[0].likes} лайков</small>
-                  </div>
-                  <button className="hero-primary" onClick={() => playChartEntry(chartSnapshot.entries[0])}>
-                    <Play size={15} fill="currentColor" /> Слушать
-                  </button>
-                </section>
-              )}
-
-              <section className="home-section">
-                <SectionHeading title="Подобрали для тебя" href="#/wave" action="Вся волна" />
-                <div className="shelf">
-                  {quickPicks.slice(0, 6).map((track) => (
-                    <TrackTile key={track.id} track={track} onSelect={selectTrack} onAdd={addToQueue} />
-                  ))}
-                </div>
-              </section>
-
-              <section className="home-section">
-                <SectionHeading title="Выбери настроение" />
-                <div className="mood-grid">
-                  {moodFilters.slice(1).map((item) => (
-                    <button
-                      className={"mood-card" + (mood === item.id ? " active" : "")}
-                      key={item.id}
-                      onClick={() => { setMood(item.id); window.location.hash = "#/wave"; }}
-                    >
-                      <span>{item.label}</span><ArrowRight size={16} />
+              <section className="wave-hero" id="wave">
+                <div className="wave-stage">
+                  <div className="wave-stage-art">
+                    <RemoteCover
+                      artist={waveNow.artist}
+                      title={waveNow.title}
+                      knownUrl={waveNow.artworkUrl}
+                      className="wave-stage-cover"
+                    />
+                    <button className="wave-stage-play" onClick={startWavePlayback} aria-label={streamStatus === "playing" ? "Пауза" : "Слушать волну"}>
+                      {streamStatus === "playing" ? <Pause size={22} fill="currentColor" /> : <Play size={22} fill="currentColor" />}
                     </button>
-                  ))}
+                  </div>
+                  <div className="wave-stage-copy">
+                    <span className="wave-eyebrow"><Waves size={13} /> МОЯ ВОЛНА</span>
+                    <h1>{activeWaveMode.label}</h1>
+                    <p className="wave-stage-now">
+                      <strong>{waveNow.title}</strong>
+                      <span>{waveNow.artist}</span>
+                    </p>
+                    <div className="wave-stage-actions">
+                      <button className="wave-play-button" onClick={startWavePlayback}>
+                        {streamStatus === "playing" ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
+                        {streamStatus === "playing" ? "Пауза" : "Слушать"}
+                      </button>
+                      <button className="wave-icon-button" onClick={() => setRotation((value) => value + 3)} aria-label="Перестроить волну">
+                        <SlidersHorizontal size={16} />
+                      </button>
+                    </div>
+                    <div className="wave-modes" role="tablist" aria-label="Режим волны">
+                      {WAVE_MODES.map((mode) => {
+                        const Icon = mode.icon;
+                        return (
+                          <button
+                            key={mode.id}
+                            role="tab"
+                            aria-selected={waveMode === mode.id}
+                            className={waveMode === mode.id ? "active" : ""}
+                            title={mode.hint}
+                            onClick={() => selectWaveMode(mode.id)}
+                          >
+                            <Icon size={14} />{mode.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-              </section>
 
-              <section className="home-section">
-                <SectionHeading title="Под это настроение" href="#/wave" action="Ещё" />
-                <div className="shelf shelf-compact">
-                  {moodPicks.slice(0, 5).map((track) => (
-                    <TrackTile key={track.id} track={track} onSelect={selectTrack} onAdd={addToQueue} />
-                  ))}
-                </div>
-              </section>
-
-              {recentTracks.length > 0 && (
-                <section className="home-section">
-                  <SectionHeading title="Недавно выбирал" href="#/history" />
-                  <div className="shelf shelf-compact">
-                    {recentTracks.slice(0, 6).map((track) => (
-                      <TrackTile key={track.id} track={track} onSelect={selectTrack} onAdd={addToQueue} />
+                {recommendedTracks.length > 0 && (
+                  <ol className="wave-upnext">
+                    {recommendedTracks.slice(0, 5).map((track, index) => (
+                      <li key={track.id}>
+                        <button onClick={() => playWaveTrack(track)}>
+                          <span className="wave-upnext-index">{index + 1}</span>
+                          <RemoteCover artist={track.artist} title={track.title} album={track.album} knownUrl={track.artworkUrl} className="wave-upnext-art" />
+                          <span className="wave-upnext-copy">
+                            <strong>{track.title}</strong>
+                            <span>{track.artist}</span>
+                          </span>
+                          <span className="wave-upnext-reason">{recommendationReasons.get(track.id)}</span>
+                        </button>
+                      </li>
                     ))}
-                  </div>
-                </section>
-              )}
-            </>
-          )}
+                  </ol>
+                )}
+              </section>
 
-          {page === "wave" && (
-            <>
-              <div className="wave-intro">
-                <div>
-                  <h1>{radioMode === "radio" ? "Радио" : "Моя волна"}</h1>
-                  <p>{hasPersonalWaveProfile
-                    ? "Алгоритм учитывает лайки, прослушивания, пропуски, плейлисты и похожесть треков — без случайной выдачи."
-                    : "Подборка начнётся с популярных треков и быстро подстроится под твои лайки, прослушивания и пропуски."}</p>
-                </div>
-                <div className="wave-controls">
-                  <div className="mode-switch" role="group" aria-label="Режим подборки">
-                    <button className={radioMode === "wave" ? "active" : ""} onClick={() => setRadioMode("wave")}>Волна</button>
-                    <button className={radioMode === "radio" ? "active" : ""} onClick={() => setRadioMode("radio")}>Радио</button>
-                  </div>
-                  <button className="refresh-button" onClick={() => setRotation((value) => value + 3)}><SlidersHorizontal size={15} /> Перестроить</button>
-                </div>
-              </div>
-
-              <div className="radio-status">
-                <div>
-                  <Radio size={14} style={{ verticalAlign: "middle", color: "var(--accent)", marginRight: 7 }} />
-                  <strong>{radioMode === "radio" ? "Непрерывная цепочка от трека: " : "Опорный трек: "}</strong>
-                  {waveCatalogue.find((item) => item.id === radioSeedId)?.title ?? selectedTrack.title}
-                  <span> · {liveTracks.length ? liveTracks.length + " живых треков в пуле" : "только каталог, живой пул загружается"}</span>
-                </div>
-                <div className="radio-status-actions">
-                  <button className="primary-button" onClick={() => {
-                    const next = recommendedTracks.find((track) => track.id !== radioSeedId);
-                    if (next) {
-                      setRadioSeedId(next.id);
-                      selectTrack(next, next.variants[0]);
-                    }
-                  }}><Play size={14} fill="currentColor" /> {radioMode === "radio" ? "Следующий в эфире" : "Запустить отсюда"}</button>
-                </div>
-              </div>
-
-              <div className="mood-filter-row">
+              <div className="mood-filter-row wave-moods">
                 {moodFilters.map((item) => (
                   <button className={mood === item.id ? "active" : ""} key={item.id} onClick={() => setMood(item.id)}>{item.label}</button>
                 ))}
               </div>
 
+              {worldChart.length > 0 && (
+                <section className="home-section">
+                  <SectionHeading title="Популярно в мире" href="#/charts" action="Весь чарт" />
+                  <div className="shelf">
+                    {worldChart.slice(0, 10).map((entry) => {
+                      const track = chartTrackMap.get("chart:" + entry.source + ":" + entry.id);
+                      return track ? (
+                        <TrackTile key={track.id} track={track} subtitle={track.artist + " · №" + entry.rank} onSelect={selectTrack} onAdd={addToQueue} />
+                      ) : null;
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {localChart.length > 0 && (
+                <section className="home-section">
+                  <SectionHeading title={"Популярно сейчас · " + country.name} href="#/charts" action="Весь чарт" />
+                  <div className="shelf">
+                    {localChart.slice(0, 10).map((entry) => {
+                      const track = chartTrackMap.get("chart:" + entry.source + ":" + entry.id);
+                      return track ? (
+                        <TrackTile key={track.id} track={track} subtitle={track.artist + " · №" + entry.rank} onSelect={selectTrack} onAdd={addToQueue} />
+                      ) : null;
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {recommendedTracks.length > 0 && (
+                <section className="home-section">
+                  <SectionHeading title="Дальше в волне" href="#/discover" action={recommendedTracks.length + " треков"} />
+                  {renderTrackRows(recommendedTracks.slice(0, 10), recommendationReasons)}
+                </section>
+              )}
+
               {importedWaveRecommendations.length > 0 && (
                 <section className="home-section imported-wave-section">
-                  <SectionHeading title="Твоя волна · из музыкальной библиотеки" action="Лайки, альбомы и прослушивания" />
+                  <SectionHeading title="Из твоей библиотеки" action="По лайкам и прослушиваниям" />
                   <div className="imported-track-list">
                     {importedWaveRecommendations.map((track) => (
                       <article className="imported-track-card" key={track.id}>
@@ -1972,7 +2252,6 @@ export default function App() {
                           <div className="imported-track-copy">
                             <strong>{track.title}</strong>
                             <span>{track.artist}{track.album ? " · " + track.album : ""}</span>
-                            <small>{track.sources.map((source) => source.label).join(" · ")}</small>
                           </div>
                           <button className={"subtle-icon imported-track-like" + (likedIds.includes(track.id) ? " active" : "")}
                             onClick={() => toggleImportedTrackLike(track)}
@@ -1991,71 +2270,124 @@ export default function App() {
                 </section>
               )}
 
-              <div className="recommendation-summary">
-                <div><SlidersHorizontal size={16} /><span>{hasPersonalWaveProfile ? "Ранжировано по твоему профилю + свежий пул" : "Подборка для знакомства"}</span></div>
-                <span>{recommendedTracks.length} треков</span>
-              </div>
-              {recommendedTracks.length
-                ? renderTrackRows(recommendedTracks, recommendationReasons)
-                : <div className="empty-state"><Heart size={25} /><strong>В этой подборке пока нет треков</strong><button className="text-button" onClick={() => setMood("")}>Сбросить настроение</button></div>}
+              {recentTracks.length > 0 && (
+                <section className="home-section">
+                  <SectionHeading title="Недавно слушал" href="#/history" />
+                  <div className="shelf shelf-compact">
+                    {recentTracks.slice(0, 6).map((track) => (
+                      <TrackTile key={track.id} track={track} onSelect={selectTrack} onAdd={addToQueue} />
+                    ))}
+                  </div>
+                </section>
+              )}
             </>
           )}
 
           {page === "charts" && (
             <>
               <div className="page-intro chart-page-intro">
-                <div>
-                  <h1>Фан-чарт</h1>
-                  <span>{new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(chartSnapshot.monthKey + "-01T00:00:00Z"))} · обновляется каждый месяц</span>
-                </div>
-                <div className={"chart-source-label " + chartSnapshot.source}>
-                  {chartSnapshot.source === "community" ? "Общий чарт OpenMusic" : "Предварительный чарт этого устройства"}
+                <h1>Чарты</h1>
+                <div className="mode-switch" role="tablist" aria-label="Источник чарта">
+                  <button className={openMusicChart ? "active" : ""} onClick={() => setOpenMusicChart(true)}>OpenMusic</button>
+                  <button
+                    className={!openMusicChart && chartScope === "world" ? "active" : ""}
+                    onClick={() => { setOpenMusicChart(false); setChartScope("world"); }}
+                  >Мир</button>
+                  <button
+                    className={!openMusicChart && chartScope === "local" ? "active" : ""}
+                    onClick={() => { setOpenMusicChart(false); setChartScope("local"); }}
+                  >{country.name}</button>
                 </div>
               </div>
 
-              <div className="chart-rules">
-                <span><strong>1 просмотр</strong> = 1 балл</span>
-                <span><strong>1 лайк</strong> = 5 баллов</span>
-                <span>Один пользователь учитывается один раз на трек за месяц.</span>
-              </div>
-
-              {chartSnapshot.entries.length ? (
-                <div className="fan-chart-list">
-                  {chartSnapshot.entries.map((entry, index) => (
-                    <article className={"fan-chart-row" + (index === 0 ? " leader" : "")} key={entry.id}>
-                      <span className="fan-chart-rank">{String(index + 1).padStart(2, "0")}</span>
-                      {entry.artworkUrl
-                        ? <img className="fan-chart-art" src={entry.artworkUrl} alt="" loading="lazy" />
-                        : <div className="fan-chart-art fan-chart-art-empty"><AudioLines size={20} /></div>}
-                      <button className="fan-chart-track" onClick={() => playChartEntry(entry)}>
-                        <strong>{censorExplicitText(entry.title)}</strong>
-                        <span>{censorExplicitText(entry.artist)}</span>
-                      </button>
-                      <div className="fan-chart-stats">
-                        <strong>{entry.score.toLocaleString("ru-RU")}</strong>
-                        <span>{entry.views.toLocaleString("ru-RU")} просм. · {entry.likes.toLocaleString("ru-RU")} лайков</span>
-                      </div>
-                      <button className={"fan-chart-like" + (entry.likedByViewer ? " active" : "")}
-                        onClick={() => toggleChartEntryLike(entry)}
-                        aria-label={entry.likedByViewer ? "Убрать лайк" : "Нравится"}>
-                        <Heart size={16} fill={entry.likedByViewer ? "currentColor" : "none"} />
-                      </button>
-                    </article>
-                  ))}
-                </div>
+              {openMusicChart ? (
+                chartSnapshot.entries.length ? (
+                  <div className="fan-chart-list">
+                    {chartSnapshot.entries.map((entry, index) => (
+                      <article className={"fan-chart-row" + (index === 0 ? " leader" : "")} key={entry.id}>
+                        <span className="fan-chart-rank">{String(index + 1).padStart(2, "0")}</span>
+                        {entry.artworkUrl
+                          ? <img className="fan-chart-art" src={entry.artworkUrl} alt="" loading="lazy" />
+                          : <div className="fan-chart-art fan-chart-art-empty"><AudioLines size={20} /></div>}
+                        <button className="fan-chart-track" onClick={() => playChartEntry(entry)}>
+                          <strong>{censorExplicitText(entry.title)}</strong>
+                          <span>{censorExplicitText(entry.artist)}</span>
+                        </button>
+                        <div className="fan-chart-stats">
+                          <strong>{entry.score.toLocaleString("ru-RU")}</strong>
+                          <span>{entry.views.toLocaleString("ru-RU")} просм. · {entry.likes.toLocaleString("ru-RU")} лайков</span>
+                        </div>
+                        <button className={"fan-chart-like" + (entry.likedByViewer ? " active" : "")}
+                          onClick={() => toggleChartEntryLike(entry)}
+                          aria-label={entry.likedByViewer ? "Убрать лайк" : "Нравится"}>
+                          <Heart size={16} fill={entry.likedByViewer ? "currentColor" : "none"} />
+                        </button>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="empty-state chart-empty-state">
+                    <Trophy size={28} />
+                    <strong>Чарт этого месяца пока пуст</strong>
+                  </div>
+                )
               ) : (
-                <div className="empty-state chart-empty-state">
-                  <Trophy size={28} />
-                  <strong>Чарт этого месяца пока пуст</strong>
-                  <span>Слушай треки и поддерживай любимые лайками — рейтинг соберётся из активности слушателей.</span>
-                </div>
-              )}
+                <>
+                  <div className="chart-toolbar">
+                    <div className="chart-genres">
+                      {CHART_GENRES.map((genre) => (
+                        <button
+                          key={genre.id || "all"}
+                          className={chartGenre === genre.id ? "active" : ""}
+                          onClick={() => setChartGenre(genre.id)}
+                        >{genre.label}</button>
+                      ))}
+                    </div>
+                    <label className="chart-country">
+                      <Globe size={14} />
+                      <select
+                        value={country.code}
+                        onChange={(event) => setCountry(saveCountry(event.target.value))}
+                        aria-label="Страна локального чарта"
+                      >
+                        {COUNTRY_CHOICES.map((code) => <option key={code} value={code}>{countryName(code)}</option>)}
+                      </select>
+                    </label>
+                  </div>
 
-              <p className="chart-footnote">
-                {chartSnapshot.source === "community"
-                  ? "Это общий месячный рейтинг OpenMusic. Для нового месяца начинается новый рейтинг, история предыдущих месяцев остаётся в базе."
-                  : "Сейчас показана локальная демонстрация. Для общего рейтинга между пользователями нужно подключить Cloudflare D1 — инструкция находится в docs/fan-chart.md."}
-              </p>
+                  {chartFeedLoading && !chartFeed.length ? (
+                    <div className="provider-loading"><span className="loading-spinner" /> Загружаем чарт…</div>
+                  ) : chartFeed.length ? (
+                    <div className="fan-chart-list">
+                      {chartFeed.map((entry, index) => {
+                        const track = chartTrackMap.get("chart:" + entry.source + ":" + entry.id);
+                        return (
+                          <article className={"fan-chart-row" + (index === 0 ? " leader" : "")} key={entry.id}>
+                            <span className="fan-chart-rank">{String(index + 1).padStart(2, "0")}</span>
+                            <RemoteCover artist={entry.artist} title={entry.title} knownUrl={entry.artworkUrl ?? ""} className="fan-chart-art" />
+                            <button className="fan-chart-track" onClick={() => { if (track) selectTrack(track, track.variants[0]); }}>
+                              <strong>{entry.title}</strong>
+                              <span>{entry.artist}{entry.album ? " · " + entry.album : ""}</span>
+                            </button>
+                            <div className="fan-chart-stats">
+                              <strong>№{entry.rank}</strong>
+                              <span>{entry.genres.slice(0, 2).join(" · ") || (chartScope === "local" ? country.name : "Мир")}</span>
+                            </div>
+                            <button className="fan-chart-like" onClick={() => { if (track) selectTrack(track, track.variants[0]); }} aria-label="Слушать">
+                              <Play size={15} fill="currentColor" />
+                            </button>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="empty-state chart-empty-state">
+                      <Globe size={26} />
+                      <strong>Чарт пока не загрузился</strong>
+                    </div>
+                  )}
+                </>
+              )}
             </>
           )}
 
@@ -2087,7 +2419,13 @@ export default function App() {
                   </div>
                 )}
                 {providerSearchLoading && query.trim().length >= 2 && (
-                  <div className="provider-loading"><span className="loading-spinner" /> Ищем треки…</div>
+                  <div className="provider-loading"><span className="loading-spinner" /> Ищем треки и проверяем потоки…</div>
+                )}
+                {!providerSearchLoading && providerResults.checked && providerResults.checked.probed > 0 && (
+                  <div className="provider-probe-note">
+                    Проверено потоков: {providerResults.checked.probed}
+                    {providerResults.checked.dropped > 0 ? " · убрано нерабочих: " + providerResults.checked.dropped : " · все рабочие"}
+                  </div>
                 )}
                 {!providerSearchLoading && query.trim().length >= 2 && filteredTracks.length === 0 && displayProviderTracks.length === 0 && (
                   <div className="provider-empty">Ничего не найдено</div>
@@ -2179,7 +2517,7 @@ export default function App() {
               </div>
 
               <section className="settings-panel import-panel">
-                <div className="settings-panel-title"><ListMusic size={18} /><div><strong>Импорт плейлиста или каталога</strong><span>Сохраняем названия, артистов, обложки и ссылки на оригинальные источники — не копируем чужое аудио</span></div></div>
+                <div className="settings-panel-title"><ListMusic size={18} /><div><strong>Импорт плейлиста или каталога</strong></div></div>
                 <form className="import-form" onSubmit={(event) => { void runCatalogImport(event); }}>
                   <label className="settings-field">
                     <span>Тип источника</span>
@@ -2225,7 +2563,6 @@ export default function App() {
                     <a className="import-secondary-link" href="https://www.spotify.com/account/privacy/" target="_blank" rel="noreferrer">Запросить экспорт Spotify <ExternalLink size={13} /></a>
                   </div>
                   {importFeedback && <p className="settings-feedback">{importFeedback}</p>}
-                  <p className="settings-note">Spotify: запроси официальный экспорт в JSON/CSV в настройках приватности аккаунта и загрузи файл сюда. Это работает без Spotify Premium API. SoundCloud: публичные ссылки читаются через бесплатный oEmbed/Widget. YouTube: видео импортируется без ключа, для публичного плейлиста используется бесплатная дневная квота YouTube Data API. Яндекс: публичные плейлисты импортируются через открытый metadata endpoint; CORS и приватность плейлиста могут ограничить доступ.</p>
                 </form>
               </section>
 
@@ -2382,28 +2719,24 @@ export default function App() {
           {page === "settings" && (
             <>
               <div className="page-intro settings-intro">
-                <div><h1>Профиль и источники</h1><span>Локальный профиль и подключённые музыкальные библиотеки</span></div>
+                <h1>Профиль и источники</h1>
               </div>
 
               <section className="settings-panel profile-settings-panel">
-                <div className="settings-panel-title"><UserRound size={18} /><div><strong>Профиль</strong><span>Пока без регистрации и облачной синхронизации</span></div></div>
+                <div className="settings-panel-title"><UserRound size={18} /><div><strong>Профиль</strong></div></div>
                 <label className="settings-field">
                   <span>Имя профиля</span>
                   <input value={profileName} onChange={(event) => setProfileName(event.target.value)} placeholder="Как тебя показывать?" maxLength={32} />
                 </label>
-                <p className="settings-note">Имя, лайки, история и плейлисты хранятся локально в этом приложении. Учётная запись OpenMusic и синхронизация между устройствами пока не реализованы.</p>
               </section>
 
               <section className="settings-panel rec-settings-panel">
-                <div className="settings-panel-title"><SlidersHorizontal size={18} /><div><strong>Алгоритм рекомендаций</strong><span>Волна и радио считают оценки из реальных прослушиваний</span></div></div>
+                <div className="settings-panel-title"><SlidersHorizontal size={18} /><div><strong>Алгоритм рекомендаций</strong></div></div>
                 <div className="rec-metrics">
                   <div><strong>{radioEvents.length}</strong><span>событий прослушивания</span></div>
                   <div><strong>{tasteTags.length}</strong><span>тегов в профиле вкуса</span></div>
                   <div><strong>{liveTracks.length}</strong><span>живых треков в пуле</span></div>
                 </div>
-                <p className="settings-note">
-                  Учитываются лайки, добавления в плейлисты, завершённые прослушивания, запуски, пропуски и дизлайки с затуханием за 24 дня, похожесть по тегам, настроению, жанру, артисту, альбому, эпохе и темпу, k-ближайшие соседи по вкусу, совместные появления в плейлистах и MMR-разнообразие.
-                </p>
                 <div className="import-actions">
                   <button className="manage-sources-link" onClick={() => setRadioEvents([])} disabled={!radioEvents.length}>Сбросить историю рекомендаций</button>
                   <button className="manage-sources-link" onClick={() => setRotation((value) => value + 3)}>Перестроить волну</button>
@@ -2411,7 +2744,7 @@ export default function App() {
               </section>
 
               <section className="settings-panel">
-                <div className="settings-panel-title"><Server size={18} /><div><strong>Каталоги и музыкальные серверы</strong><span>Подключай свои серверы и ищи в их полной музыкальной библиотеке</span></div></div>
+                <div className="settings-panel-title"><Server size={18} /><div><strong>Каталоги и музыкальные серверы</strong></div></div>
 
                 <div className="source-provider-list">
                   {getMusicProviders().map((provider) => (
@@ -2424,7 +2757,7 @@ export default function App() {
                 </div>
 
                 <div className="settings-subsection catalog-source-settings">
-                  <div className="settings-subhead"><Search size={17} /><div><strong>Источники поиска</strong><span>Выбери каталоги, в которых OpenMusic будет искать треки</span></div></div>
+                  <div className="settings-subhead"><Search size={17} /><div><strong>Источники поиска</strong></div></div>
                   <div className="catalog-source-manager">
                     <div className="catalog-source-manager-head">
                       <strong>Подключено к поиску</strong>
@@ -2466,11 +2799,10 @@ export default function App() {
                       </div>
                     </details>
                   </div>
-                  <p className="settings-note">Проверяются публичные формы поиска и правила robots.txt. Источник, который не отвечает или не имеет открытого поиска, просто пропускается.</p>
                 </div>
 
                 <div className="settings-subsection">
-                  <div className="settings-subhead"><Youtube size={17} /><div><strong>YouTube · официальный видеоплеер</strong><span>Полные официальные клипы и музыкальные видео, без извлечения аудиопотока</span></div></div>
+                  <div className="settings-subhead"><Youtube size={17} /><div><strong>YouTube · официальный видеоплеер</strong></div></div>
                   <form className="settings-inline-form" onSubmit={configureYouTube}>
                     <label className="settings-field">
                       <span>YouTube Data API v3 key</span>
@@ -2478,7 +2810,6 @@ export default function App() {
                     </label>
                     <button className="primary-button" type="submit" disabled={!youtubeKeyInput.trim()}>Подключить</button>
                   </form>
-                  <p className="settings-note">Ключ YouTube Data API v3 бесплатен в пределах стандартной дневной квоты Google; платный тариф не нужен. Ограничь ключ только YouTube Data API и своим доменом. Для одного видео API-ключ не нужен — используется публичный oEmbed; ключ требуется только для импорта списков видео. Плеер остаётся встроенным проигрывателем YouTube.</p>
                   <div className="quick-source-examples">
                     <button type="button" onClick={() => { setQuery("Платина Король"); window.location.hash = "#/search"; }}>Платина — Король</button>
                     <button type="button" onClick={() => { setQuery("MORGENSHTERN Cadillac"); window.location.hash = "#/search"; }}>MORGENSHTERN — Cadillac</button>
@@ -2486,13 +2817,12 @@ export default function App() {
                 </div>
 
                 <div className="settings-subsection">
-                  <div className="settings-subhead"><AudioLines size={17} /><div><strong>SoundCloud · публичный импорт</strong><span>Без платного Developer API и без токена</span></div></div>
-                  <p className="settings-note">Вставь публичную ссылку на трек или плейлист в разделе «Перенос музыки». OpenMusic использует бесплатный oEmbed и официальный Widget API, чтобы прочитать доступные метаданные и встроить оригинальный проигрыватель. Закрытые или удалённые треки не будут импортированы.</p>
+                  <div className="settings-subhead"><AudioLines size={17} /><div><strong>SoundCloud · публичный импорт</strong></div></div>
                   <a className="manage-sources-link" href="#/imports"><Link2 size={14} /> Импортировать SoundCloud <ArrowRight size={14} /></a>
                 </div>
 
                 <div className="settings-subsection">
-                  <div className="settings-subhead"><AudioLines size={17} /><div><strong>Jamendo</strong><span>Лицензированная независимая музыка</span></div></div>
+                  <div className="settings-subhead"><AudioLines size={17} /><div><strong>Jamendo</strong></div></div>
                   <form className="settings-inline-form" onSubmit={configureJamendo}>
                     <label className="settings-field">
                       <span>Jamendo Client ID</span>
@@ -2500,11 +2830,10 @@ export default function App() {
                     </label>
                     <button className="primary-button" type="submit" disabled={!jamendoSettingsInput.trim()}>Сохранить</button>
                   </form>
-                  <p className="settings-note">Ключ можно получить на <a href="https://devportal.jamendo.com/" target="_blank" rel="noreferrer">Jamendo Developer Portal</a>. Бесплатное использование API ограничено некоммерческими приложениями.</p>
                 </div>
 
                 <div className="settings-subsection">
-                  <div className="settings-subhead"><Server size={17} /><div><strong>OpenSubsonic / Navidrome / Subsonic</strong><span>Полный доступ к своей библиотеке и воспроизведению оригинальных треков</span></div></div>
+                  <div className="settings-subhead"><Server size={17} /><div><strong>OpenSubsonic / Navidrome / Subsonic</strong></div></div>
                   <form className="source-connect-form" onSubmit={(event) => { void addOpenSubsonic(event); }}>
                     <label className="settings-field"><span>Название</span><input value={openSubsonicName} onChange={(event) => setOpenSubsonicName(event.target.value)} placeholder="Мой Navidrome" /></label>
                     <label className="settings-field"><span>Адрес сервера</span><input type="url" value={openSubsonicUrl} onChange={(event) => setOpenSubsonicUrl(event.target.value)} placeholder="https://music.example.com" /></label>
@@ -2514,7 +2843,6 @@ export default function App() {
                     </button>
                   </form>
                   {openSubsonicMessage && <p className="settings-feedback">{openSubsonicMessage}</p>}
-                  <p className="settings-note">Поддерживается любой сервер с OpenSubsonic/Subsonic API, например Navidrome и Gonic. Создай отдельный API key на своём сервере. Адрес и название сохраняются на устройстве; ключ хранится только в памяти текущего запуска приложения. Сервер должен разрешать CORS-запросы от OpenMusic.</p>
                   <div className="connected-source-list">
                     {openSubsonicItems.map((source) => (
                       <div className="connected-source" key={source.id}>
@@ -2529,7 +2857,7 @@ export default function App() {
               </section>
 
               <section className="settings-panel">
-                <div className="settings-panel-title"><Link2 size={18} /><div><strong>Свои аудиоссылки</strong><span>Добавляй прямые ссылки на файлы или разрешённые stream URL</span></div></div>
+                <div className="settings-panel-title"><Link2 size={18} /><div><strong>Свои аудиоссылки</strong></div></div>
                 <form className="source-connect-form custom-audio-form" onSubmit={addCustomAudio}>
                   <label className="settings-field"><span>Название трека</span><input value={directTitle} onChange={(event) => setDirectTitle(event.target.value)} placeholder="Название" /></label>
                   <label className="settings-field"><span>Исполнитель</span><input value={directArtist} onChange={(event) => setDirectArtist(event.target.value)} placeholder="Исполнитель" /></label>
@@ -2551,8 +2879,7 @@ export default function App() {
               </section>
 
               <section className="settings-panel">
-                <div className="settings-panel-title"><ShieldCheck size={18} /><div><strong>О приватности</strong><span>OpenMusic не загружает и не проксирует аудиофайлы</span></div></div>
-                <p className="settings-note">API ключи пользовательских серверов не записываются в постоянное хранилище. Они находятся в памяти текущей сессии и будут запрошены повторно после полного перезапуска. Ссылки и названия ваших источников сохраняются локально на этом устройстве.</p>
+                <div className="settings-panel-title"><ShieldCheck size={18} /><div><strong>О приватности</strong></div></div>
               </section>
             </>
           )}
@@ -2630,7 +2957,12 @@ export default function App() {
           const context = audioContextRef.current;
           if (context?.state === "suspended") void context.resume().catch(() => undefined);
         }}
-        onTimeUpdate={(event) => setPlaybackTime(event.currentTarget.currentTime)}
+        onTimeUpdate={(event) => {
+          const time = event.currentTarget.currentTime;
+          setPlaybackTime(time);
+          const watch = playbackWatchRef.current;
+          if (watch) watch.maxSeconds = Math.max(watch.maxSeconds, time);
+        }}
         onLoadedMetadata={(event) => {
           const duration = event.currentTarget.duration;
           setPlaybackDuration(Number.isFinite(duration) ? duration : (currentFullTrack?.durationMs ?? 0) / 1000);
@@ -2638,6 +2970,13 @@ export default function App() {
         onEnded={() => {
           setStreamStatus("paused");
           recordListeningEvent(selectedTrack.id, "finish", 1);
+          if (playbackWatchRef.current) playbackWatchRef.current.recorded = true;
+          if (wavePlayRef.current) {
+            // Continuous wave: queue the next recommendation automatically.
+            window.setTimeout(() => {
+              playNextWaveTrack();
+            }, 350);
+          }
         }}
         onError={() => {
           if (streamStatus !== "playing" || !currentFullTrack || (currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio")) return;
