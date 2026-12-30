@@ -517,6 +517,8 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [providerResults, setProviderResults] = useState<ProviderSearchResult>({ tracks: [], failures: [] });
   const [providerSearchLoading, setProviderSearchLoading] = useState(false);
+  const [artistProfileTracks, setArtistProfileTracks] = useState<FullTrackResult[]>([]);
+  const [artistProfileLoading, setArtistProfileLoading] = useState(false);
   const [enabledCatalogSources, setEnabledCatalogSources] = useState<string[]>(() => readStorage("openmusic:catalog-enabled-sources", DEFAULT_ENABLED_CATALOG_SOURCE_IDS));
   const [jamendoConfigVersion, setJamendoConfigVersion] = useState(0);
   const [profileName, setProfileName] = useState<string>(() => readStorage("openmusic:profile-name", "Гость"));
@@ -838,18 +840,55 @@ export default function App() {
     );
   }, [displayProviderTracks, importedArtists]);
 
-  const selectedSearchArtistTracks = useMemo(
-    () => displayProviderTracks.filter((track) =>
-      track.artist.trim().toLocaleLowerCase() === selectedArtistName.trim().toLocaleLowerCase()
-    ),
-    [displayProviderTracks, selectedArtistName],
-  );
+  const selectedSearchArtistTracks = useMemo(() => {
+    const sourceTracks = artistProfileTracks.length ? artistProfileTracks : displayProviderTracks;
+    const artist = selectedArtistName.trim().toLocaleLowerCase();
+    return sourceTracks.filter((track) => track.artist.trim().toLocaleLowerCase() === artist);
+  }, [artistProfileTracks, displayProviderTracks, selectedArtistName]);
 
   const selectedTrack = tracks.find((track) => track.id === selectedTrackId) ?? tracks[0];
   const selectedVariant = selectedTrack.variants.find((variant) => variant.id === selectedVariantId) ?? selectedTrack.variants[0];
   const currentPlaylist = playlists.find((playlist) => playlist.id === route.playlistId);
   const page: Page = route.page === "playlist" && !currentPlaylist ? "playlists" : route.page;
   const activePage = page === "playlist" ? "playlists" : page;
+
+  useEffect(() => {
+    if (page !== "artist" || selectedImportedArtist || !selectedArtistName.trim()) {
+      setArtistProfileTracks([]);
+      setArtistProfileLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setArtistProfileTracks([]);
+    setArtistProfileLoading(true);
+    const providerPromise = searchFullTrackSources(selectedArtistName, controller.signal);
+    const catalogPromise = searchCatalogNetwork(
+      selectedArtistName,
+      catalogAggregatorRef.current,
+      controller.signal,
+      enabledCatalogSources,
+    );
+
+    Promise.allSettled([providerPromise, catalogPromise]).then(([providerResult, catalogResult]) => {
+      if (controller.signal.aborted) return;
+      const tracks = [
+        ...(providerResult.status === "fulfilled" ? providerResult.value.tracks : []),
+        ...(catalogResult.status === "fulfilled" ? catalogResult.value.tracks : []),
+      ];
+      const unique = new Map<string, FullTrackResult>();
+      for (const track of tracks) {
+        const key = track.artist.normalize("NFKC").toLocaleLowerCase().replace(/\\s+/g, " ").trim() +
+          "::" + track.title.normalize("NFKC").toLocaleLowerCase().replace(/\\s+/g, " ").trim();
+        if (!unique.has(key)) unique.set(key, track);
+      }
+      setArtistProfileTracks([...unique.values()]);
+    }).finally(() => {
+      if (!controller.signal.aborted) setArtistProfileLoading(false);
+    });
+
+    return () => controller.abort();
+  }, [page, selectedArtistName, selectedImportedArtist?.name, jamendoConfigVersion, enabledCatalogSources]);
 
   useEffect(() => {
     if (page !== "search") {
@@ -2321,6 +2360,9 @@ export default function App() {
                     </article>
                   ))}
                 </div>
+              )}
+              {!selectedImportedArtist && artistProfileLoading && selectedSearchArtistTracks.length === 0 && (
+                <div className="provider-loading"><span className="loading-spinner" /> Ищем треки артиста…</div>
               )}
               {!selectedImportedArtist && selectedSearchArtistTracks.length > 0 && (
                 <div className="provider-track-list">
