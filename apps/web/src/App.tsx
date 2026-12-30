@@ -492,8 +492,6 @@ function ProviderTrackRow({ track, active, onPlay, onAdd }: ProviderTrackRowProp
       <div className="provider-track-copy">
         <button className="provider-track-title" onClick={() => onPlay(track)}>{track.title}</button>
         <span>{track.artist}{track.album ? " · " + track.album : ""}</span>
-        <small>
-
       </div>
       <span className="provider-track-duration">{formatDuration(track.durationMs)}</span>
       <div className="provider-track-actions">
