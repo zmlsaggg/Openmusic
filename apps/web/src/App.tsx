@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Clock3,
   Disc3,
+  Download,
   Heart,
   Home,
   Library,
@@ -16,6 +17,9 @@ import {
   Search,
   Settings,
   UserRound,
+  Volume1,
+  Volume2,
+  VolumeX,
   Server,
   Link2,
   Youtube,
@@ -55,6 +59,10 @@ import { searchCatalogNetwork } from "./catalog/CatalogNetworkSearch";
 import { PopularityEngine } from "./catalog/PopularityEngine";
 import { censorExplicitText, getChartMonthKey, loadLocalFanChart, loadMonthlyFanChart, recordFanChartEvent, type FanChartEntry, type FanChartSnapshot } from "./fanChart";
 import type { ImportedCollection, ImportedTrack, SourceImportInput } from "./catalog/types";
+import { isTauri } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
+import { Image } from "@tauri-apps/api/image";
+import { TrayIcon } from "@tauri-apps/api/tray";
 
 type Variant = {
   id: string;
@@ -109,6 +117,49 @@ type Route = {
   playlistId?: string;
   artistName?: string;
 };
+
+type ReleaseUpdate = {
+  tag: string;
+  version: string;
+  releaseUrl: string;
+  installerUrl: string | null;
+  notes: string;
+};
+
+function isNewerVersion(candidate: string, current: string): boolean {
+  const parts = (value: string) => value.replace(/^v/i, "").split(/[.+-]/).slice(0, 3).map((part) => Number.parseInt(part, 10) || 0);
+  const next = parts(candidate);
+  const installed = parts(current);
+  for (let index = 0; index < 3; index += 1) {
+    if (next[index] !== installed[index]) return next[index] > installed[index];
+  }
+  return false;
+}
+
+function createEqualizerIcon(levels: number[]): Uint8Array {
+  const size = 32;
+  const pixels = new Uint8Array(size * size * 4);
+  const count = 7;
+  const barWidth = 3;
+  const gap = 1;
+  const left = Math.floor((size - (count * barWidth + (count - 1) * gap)) / 2);
+
+  for (let index = 0; index < count; index += 1) {
+    const height = Math.max(3, Math.min(25, Math.round((levels[index] ?? 0) * 25)));
+    const xStart = left + index * (barWidth + gap);
+    for (let y = size - 4 - height; y < size - 4; y += 1) {
+      for (let x = xStart; x < xStart + barWidth; x += 1) {
+        const offset = (y * size + x) * 4;
+        pixels[offset] = 201;
+        pixels[offset + 1] = 241;
+        pixels[offset + 2] = 151;
+        pixels[offset + 3] = 255;
+      }
+    }
+  }
+
+  return pixels;
+}
 
 const tracks: Track[] = [
   {
@@ -445,6 +496,8 @@ export default function App() {
   const [providerSearchLoading, setProviderSearchLoading] = useState(false);
   const [jamendoConfigVersion, setJamendoConfigVersion] = useState(0);
   const [profileName, setProfileName] = useState<string>(() => readStorage("openmusic:profile-name", "Гость"));
+  const [releaseUpdate, setReleaseUpdate] = useState<ReleaseUpdate | null>(null);
+  const [updateMenuOpen, setUpdateMenuOpen] = useState(false);
   const [youtubeKeyInput, setYoutubeKeyInput] = useState("");
   const [youtubeKeyConfigured, setYoutubeKeyConfigured] = useState(hasYouTubeApiKey());
   const [soundCloudTrack, setSoundCloudTrack] = useState<FullTrackResult | null>(null);
@@ -481,6 +534,19 @@ export default function App() {
   const [streamMessage, setStreamMessage] = useState("");
   const [playbackTime, setPlaybackTime] = useState(0);
   const [playbackDuration, setPlaybackDuration] = useState(0);
+  const [volumePercent, setVolumePercent] = useState<number>(() => {
+    const saved = readStorage("openmusic:volume", 80);
+    return Math.max(0, Math.min(100, Number(saved) || 0));
+  });
+  const [visualizerLevels, setVisualizerLevels] = useState<number[]>(Array(7).fill(0));
+  const trayRef = useRef<TrayIcon | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const visualizerLevelsRef = useRef<number[]>(Array(7).fill(0));
+  const streamStatusRef = useRef(streamStatus);
+  const currentFullTrackRef = useRef(currentFullTrack);
+  const lastTrayIconUpdateRef = useRef(0);
+  const trayIconUpdateBusyRef = useRef(false);
   const [providerStartupMs, setProviderStartupMs] = useState<Record<string, number>>(
     () => readStorage("openmusic:provider-startup-ms", {}),
   );
@@ -505,7 +571,155 @@ export default function App() {
   useEffect(() => writeStorage("openmusic:recent", recentIds), [recentIds]);
   useEffect(() => writeStorage("openmusic:playlists", playlists), [playlists]);
   useEffect(() => writeStorage("openmusic:profile-name", profileName.trim() || "Гость"), [profileName]);
+  useEffect(() => writeStorage("openmusic:volume", volumePercent), [volumePercent]);
   useEffect(() => writeStorage("openmusic:imported-collections", importedCollections), [importedCollections]);
+  useEffect(() => { streamStatusRef.current = streamStatus; }, [streamStatus]);
+  useEffect(() => { currentFullTrackRef.current = currentFullTrack; }, [currentFullTrack]);
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.volume = volumePercent / 100;
+  }, [volumePercent]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+
+    const checkForReleaseUpdate = async () => {
+      try {
+        const installedVersion = await getVersion();
+        const response = await fetch("https://api.github.com/repos/zmlsaggg/Openmusic/releases/latest", {
+          headers: { Accept: "application/vnd.github+json" },
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("GitHub release check failed: " + response.status);
+        const release = await response.json() as {
+          tag_name?: string;
+          html_url?: string;
+          draft?: boolean;
+          prerelease?: boolean;
+          body?: string;
+          assets?: Array<{ name?: string; browser_download_url?: string }>;
+        };
+        const tag = release.tag_name ?? "";
+        if (!active || !tag || release.draft || release.prerelease || !isNewerVersion(tag, installedVersion)) {
+          if (active) setReleaseUpdate(null);
+          return;
+        }
+        if (readStorage("openmusic:dismissed-update", "") === tag) return;
+        const installer = release.assets?.find((asset) => /\.exe$/i.test(asset.name ?? "") && Boolean(asset.browser_download_url));
+        if (active) {
+          setReleaseUpdate({
+            tag,
+            version: tag.replace(/^v/i, ""),
+            releaseUrl: release.html_url ?? "https://github.com/zmlsaggg/Openmusic/releases/latest",
+            installerUrl: installer?.browser_download_url ?? null,
+            notes: (release.body ?? "").slice(0, 360),
+          });
+        }
+      } catch {
+        // Update checks are best-effort and must never interrupt playback.
+      }
+    };
+
+    void checkForReleaseUpdate();
+    const timer = window.setInterval(() => { void checkForReleaseUpdate(); }, 6 * 60 * 60 * 1000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    void TrayIcon.getById("openmusic-tray")
+      .then((tray) => { if (active) trayRef.current = tray; })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      trayRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || typeof AudioContext === "undefined") return;
+
+    let context: AudioContext;
+    try {
+      context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.78;
+      const source = context.createMediaElementSource(audio);
+      source.connect(analyser);
+      analyser.connect(context.destination);
+      audioContextRef.current = context;
+      analyserRef.current = analyser;
+    } catch {
+      return;
+    }
+
+    const frequencyData = new Uint8Array(analyserRef.current.frequencyBinCount);
+    const timer = window.setInterval(() => {
+      const currentTrack = currentFullTrackRef.current;
+      const activePlayback = streamStatusRef.current === "playing";
+      const isNativeAudioPlaying = !audio.paused && !audio.ended && (!currentTrack?.playbackKind || currentTrack.playbackKind === "audio");
+      let targets = Array(7).fill(0) as number[];
+
+      if (isNativeAudioPlaying && analyserRef.current) {
+        analyserRef.current.getByteFrequencyData(frequencyData);
+        targets = targets.map((_, band) => {
+          const start = Math.floor(Math.pow(band / 7, 2.15) * frequencyData.length);
+          const end = Math.max(start + 1, Math.floor(Math.pow((band + 1) / 7, 2.15) * frequencyData.length));
+          let total = 0;
+          for (let index = start; index < end; index += 1) total += frequencyData[index];
+          const average = total / (end - start);
+          return Math.max(0, Math.min(1, (average - 16) / 190));
+        });
+        if (Math.max(...targets) < 0.025) {
+          const pulse = 0.15 + Math.abs(Math.sin(audio.currentTime * 2.2)) * 0.17;
+          targets = targets.map((_, index) => pulse * (0.65 + Math.abs(Math.sin(audio.currentTime * 1.7 + index * 0.8)) * 0.35));
+        }
+      } else if (activePlayback && currentTrack && currentTrack.playbackKind && currentTrack.playbackKind !== "audio") {
+        // External iframe players do not expose their audio samples; show a playback-state animation instead.
+        const time = performance.now() / 260;
+        targets = targets.map((_, index) => 0.12 + Math.abs(Math.sin(time + index * 0.82)) * 0.56);
+      }
+
+      const previous = visualizerLevelsRef.current;
+      const next = targets.map((target, index) => {
+        const old = previous[index] ?? 0;
+        return target > old ? old * 0.3 + target * 0.7 : old * 0.76 + target * 0.24;
+      });
+      visualizerLevelsRef.current = next;
+      setVisualizerLevels(next);
+
+      const now = performance.now();
+      if (trayRef.current && now - lastTrayIconUpdateRef.current >= 150 && !trayIconUpdateBusyRef.current) {
+        trayIconUpdateBusyRef.current = true;
+        lastTrayIconUpdateRef.current = now;
+        void (async () => {
+          let icon: Image | null = null;
+          try {
+            icon = await Image.new(createEqualizerIcon(next), 32, 32);
+            await trayRef.current?.setIcon(icon);
+          } catch {
+            // Tray icon refresh is optional; the player and audio continue normally.
+          } finally {
+            if (icon) await icon.close().catch(() => undefined);
+            trayIconUpdateBusyRef.current = false;
+          }
+        })();
+      }
+    }, 80);
+
+    return () => {
+      window.clearInterval(timer);
+      analyserRef.current = null;
+      audioContextRef.current = null;
+      void context.close().catch(() => undefined);
+    };
+  }, []);
   useEffect(() => writeStorage("openmusic:imported-local-plays", importedLocalPlays), [importedLocalPlays]);
 
   useEffect(() => {
@@ -778,6 +992,7 @@ export default function App() {
       }
 
       setCurrentFullTrack(candidate);
+      audio.volume = volumePercent / 100;
       setStreamStatus("connecting");
       setStreamMessage(index === 0 ? "Подключаем " + candidate.providerName : "Резервный источник: " + candidate.providerName);
       const startedAt = performance.now();
@@ -1359,8 +1574,38 @@ export default function App() {
             {query && <button type="button" onClick={() => setQuery("")} aria-label="Очистить поиск"><X size={15} /></button>}
           </label>
           <div className="topbar-actions">
-            <button className="top-avatar" onClick={() => { window.location.hash = "#/settings"; }} aria-label="Профиль и источники">
-              {(profileName.trim()[0] || "O").toLocaleUpperCase()}
+            {releaseUpdate && (
+              <div className="update-notice-wrap">
+                <button className="update-notice" onClick={() => setUpdateMenuOpen((open) => !open)} aria-expanded={updateMenuOpen}>
+                  <Download size={14} />
+                  <span>Обновление {releaseUpdate.version}</span>
+                  <i aria-hidden="true" />
+                </button>
+                {updateMenuOpen && (
+                  <div className="update-popover">
+                    <div className="update-popover-head">
+                      <div><strong>OpenMusic {releaseUpdate.version}</strong><span>Новая версия опубликована на GitHub</span></div>
+                      <button className="icon-button" onClick={() => setUpdateMenuOpen(false)} aria-label="Закрыть уведомление"><X size={14} /></button>
+                    </div>
+                    {releaseUpdate.notes && <p>{releaseUpdate.notes.replace(/\s+/g, " ").slice(0, 220)}</p>}
+                    {releaseUpdate.installerUrl
+                      ? <a className="update-download" href={releaseUpdate.installerUrl} target="_blank" rel="noreferrer"><Download size={14} /> Скачать установщик</a>
+                      : <a className="update-download" href={releaseUpdate.releaseUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Открыть релиз</a>}
+                    <div className="update-popover-footer">
+                      <a href={releaseUpdate.releaseUrl} target="_blank" rel="noreferrer">Что нового</a>
+                      <button onClick={() => {
+                        writeStorage("openmusic:dismissed-update", releaseUpdate.tag);
+                        setReleaseUpdate(null);
+                        setUpdateMenuOpen(false);
+                      }}>Напомнить позже</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            <button className="profile-chip" onClick={() => { window.location.hash = "#/settings"; }} aria-label="Профиль и источники">
+              <span className="profile-chip-name">{profileName.trim() || "Гость"}</span>
+              <span className="top-avatar">{(profileName.trim()[0] || "O").toLocaleUpperCase()}</span>
             </button>
           </div>
         </header>
@@ -1370,6 +1615,7 @@ export default function App() {
             <>
               <section className="hero-banner">
                 <div className="hero-copy">
+                  <div className="home-greeting">ПРИВЕТ, {profileName.trim() || "Гость"}</div>
                   <h1>Музыка<br /><em>в твоём ритме.</em></h1>
                   <p>Подборки, новые версии и треки, которые могут тебе понравиться.</p>
                   <div className="hero-actions">
@@ -2065,6 +2311,10 @@ export default function App() {
       <audio
         ref={audioRef}
         preload="none"
+        onPlay={() => {
+          const context = audioContextRef.current;
+          if (context?.state === "suspended") void context.resume().catch(() => undefined);
+        }}
         onTimeUpdate={(event) => setPlaybackTime(event.currentTarget.currentTime)}
         onLoadedMetadata={(event) => {
           const duration = event.currentTarget.duration;
@@ -2096,6 +2346,9 @@ export default function App() {
           <div className="player-track-copy">
             <strong>{currentFullTrack?.title ?? selectedTrack.title}</strong>
             <span>{currentFullTrack?.artist ?? selectedTrack.artist}</span>
+          </div>
+          <div className={"player-equalizer" + (streamStatus === "playing" ? " active" : "")} aria-label="Эквалайзер воспроизведения">
+            {visualizerLevels.map((level, index) => <span key={index} style={{ height: Math.max(3, Math.round(level * 22)) + "px" }} />)}
           </div>
           {!currentFullTrack && (
             <button className={"player-like" + (likedIds.includes(selectedTrack.id) ? " active" : "")} onClick={() => toggleLike(selectedTrack.id)} aria-label="Нравится">
@@ -2131,6 +2384,20 @@ export default function App() {
           </div>
         </div>
         <div className="player-end">
+          <label className="player-volume-control" title={"Громкость: " + volumePercent + "%"}>
+            {volumePercent === 0 ? <VolumeX size={16} /> : volumePercent < 50 ? <Volume1 size={16} /> : <Volume2 size={16} />}
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={volumePercent}
+              disabled={!currentFullTrack || Boolean(currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio")}
+              onChange={(event) => setVolumePercent(Number(event.target.value))}
+              aria-label="Громкость воспроизведения"
+            />
+            <span>{volumePercent}%</span>
+          </label>
           <button onClick={() => currentFullTrack ? addFullTrackToQueue(currentFullTrack) : addToQueue(selectedTrack, selectedVariant)}>
             <Plus size={16} /> В очередь
           </button>
