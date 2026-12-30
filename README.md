@@ -42,12 +42,12 @@ A single public video can be imported by URL through YouTube oEmbed without an A
 
 ## Full-track search and playback
 
-- Free To Use is **not enabled as a player source**: its free licence is limited to user-generated content and excludes use inside a digital product. It can be reconsidered only if OpenMusic obtains a compatible licence.
-- Audius streams through its official API, and Internet Archive results require an explicit Creative Commons/public-domain licence.
+- Audius streams through its official API. Openverse is filtered to CC0, CC-BY, CC-BY-SA and Public Domain Mark audio; ccMixter uses its public Query API with a CC-BY filter. Internet Archive results require an explicit Creative Commons/public-domain licence.
 - YouTube and SoundCloud playback stays in their official embedded players.
 - OpenSubsonic/Navidrome provides full-track playback from a library the listener controls.
+- Free To Use is not enabled as a player source: its licence is limited to user-generated content and excludes use inside a digital product.
 
-OpenMusic also registers 32 MP3/community catalogue candidates. The four user-provided sites and ten priority catalogues are searched through a same-origin HTML form discovered by a Cloudflare Pages Function, subject to each site's `robots.txt`, public availability and same-host redirects. Results use the original catalogue player embedded in OpenMusic; this is not a direct audio stream and cannot suppress advertisements or overcome iframe restrictions. The remaining candidates support HTML metadata import until a safe, source-specific search adapter is added. See [the catalogue network notes](docs/mp3-catalog-sources.md).
+OpenMusic registers 55 MP3/community catalogue candidates. The 14 earlier catalogue integrations remain enabled by default, together with Musify, MP3UK, Muzze, MP3Phoenix, Vol.az, Muzokey, MP3.pm and Muzub. The rest can be enabled in Settings. Desktop search uses a native Tauri request path; the web build uses same-origin Cloudflare Pages Functions. Both inspect public search forms and robots.txt, restrict requests to allowlisted hosts and keep the original catalogue page as the playback target. These results are not direct MP3 streams: the source site must permit embedding and may require its own Play button. Registry membership does not guarantee that each site's current search form works. See [the catalogue network notes](docs/mp3-catalog-sources.md).
 
 ## Monthly fan chart
 
@@ -86,9 +86,9 @@ The TypeScript catalog service is implemented in apps/web/src/catalog/:
 - Mp3ArchiveSource reads metadata from archive-style cards and structured data.
 - AudioComMdundoSource reads artist-page and track-card metadata.
 
-The browser cannot freely crawl arbitrary third-party pages: many sites block cross-origin requests through CORS. For those pages, save the page as HTML and import the file, or paste its HTML. The original page URL can be supplied separately.
+The browser cannot freely crawl arbitrary third-party pages because of CORS. Packaged Tauri builds use the native HTML catalogue command; the web build uses the same-origin Pages Function. For sources that do not expose a compatible public search form, save the page as HTML and import the file, or paste its HTML. The original page URL can be supplied separately.
 
-Audio URLs are only accepted when the page explicitly declares a Creative Commons or public-domain licence. This is not a blanket MP3 scraper: OpenMusic does not extract random download links from MP3Party, VipMuz, MuzSky or other catalogues.
+Audio URLs are only accepted when the page explicitly declares a compatible Creative Commons or public-domain licence, or the provider's documented API permits the stream. This is not a blanket MP3 scraper: OpenMusic does not extract random hidden download links from MP3Party, VipMuz, MuzSky or other catalogues.
 
 ## Other source adapters
 
