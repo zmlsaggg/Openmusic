@@ -124,8 +124,10 @@ const PREFLIGHT_CACHE = new Map<string, CachedPreflight>();
 const SEARCH_CACHE = new Map<string, { expiresAt: number; pageUrl: string; html: string }>();
 
 function rememberSearch(key: string, value: { pageUrl: string; html: string }): void {
+  // Avoid retaining unusually large pages in a warm edge isolate.
+  if (value.html.length > 400_000) return;
   SEARCH_CACHE.set(key, { ...value, expiresAt: Date.now() + 30_000 });
-  while (SEARCH_CACHE.size > 64) {
+  while (SEARCH_CACHE.size > 20) {
     const oldest = SEARCH_CACHE.keys().next().value;
     if (!oldest) break;
     SEARCH_CACHE.delete(oldest);
