@@ -878,8 +878,8 @@ export default function App() {
       ];
       const unique = new Map<string, FullTrackResult>();
       for (const track of tracks) {
-        const key = track.artist.normalize("NFKC").toLocaleLowerCase().replace(/\\s+/g, " ").trim() +
-          "::" + track.title.normalize("NFKC").toLocaleLowerCase().replace(/\\s+/g, " ").trim();
+        const key = track.artist.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim() +
+          "::" + track.title.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim();
         if (!unique.has(key)) unique.set(key, track);
       }
       setArtistProfileTracks([...unique.values()]);
