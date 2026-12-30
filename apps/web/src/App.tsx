@@ -876,7 +876,7 @@ export default function App() {
 
       providerPromise.then((providerResult) => {
         if (!controller.signal.aborted) setProviderResults(providerResult);
-      });
+      }).catch(() => undefined);
 
       Promise.all([providerPromise, catalogPromise])
         .then(([providerResult, catalogResult]) => {
