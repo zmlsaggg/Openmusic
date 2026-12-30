@@ -532,6 +532,68 @@ async function searchOpenverse(query: string, signal?: AbortSignal): Promise<Ful
 }
 
 
+async function searchCcMixter(query: string, signal?: AbortSignal): Promise<FullTrackResult[]> {
+  const url = new URL("https://ccmixter.org/api/query");
+  url.searchParams.set("f", "rss");
+  url.searchParams.set("search", query);
+  url.searchParams.set("search_type", "all");
+  url.searchParams.set("lic", "by");
+  url.searchParams.set("limit", "12");
+
+  const controller = new AbortController();
+  const abortParent = () => controller.abort();
+  if (signal?.aborted) controller.abort();
+  else signal?.addEventListener("abort", abortParent, { once: true });
+  const timeout = window.setTimeout(() => controller.abort(), 6500);
+
+  try {
+    const response = await fetch(url.toString(), {
+      method: "GET",
+      signal: controller.signal,
+      cache: "no-store",
+      headers: { Accept: "application/rss+xml,application/xml,text/xml;q=0.9" },
+    });
+    if (!response.ok) throw new Error("ccMixter вернул HTTP " + response.status);
+    const xml = await response.text();
+    if (xml.length > 1_000_000) throw new Error("Ответ ccMixter слишком большой");
+
+    const document = new DOMParser().parseFromString(xml, "application/xml");
+    if (document.querySelector("parsererror")) throw new Error("ccMixter вернул некорректный RSS");
+    const items = Array.from(document.getElementsByTagName("item"));
+    const tracks: FullTrackResult[] = [];
+
+    for (const item of items) {
+      const title = item.getElementsByTagName("title").item(0)?.textContent?.trim() ?? "";
+      const link = safeHttpUrl(item.getElementsByTagName("link").item(0)?.textContent?.trim());
+      const creatorNode = item.getElementsByTagNameNS("*", "creator").item(0);
+      const authorNode = item.getElementsByTagName("author").item(0);
+      const artist = (creatorNode?.textContent ?? authorNode?.textContent ?? "").trim();
+      const guid = item.getElementsByTagName("guid").item(0)?.textContent?.trim();
+      if (!title || !artist || !link) continue;
+
+      tracks.push({
+        id: guid || link,
+        providerId: "catalog-site",
+        providerName: "ccMixter · CC BY",
+        title,
+        artist,
+        durationMs: 0,
+        sourceUrl: link,
+        streamUrl: link,
+        playbackKind: "site",
+        licenseName: "CC BY",
+        tags: [],
+        fullTrack: true,
+      });
+    }
+    return tracks;
+  } finally {
+    window.clearTimeout(timeout);
+    signal?.removeEventListener("abort", abortParent);
+  }
+}
+
+
 function isAllowedArchiveLicense(value: string): boolean {
   const license = value.toLowerCase();
   return license.includes("creativecommons.org/licenses/") ||
@@ -913,6 +975,7 @@ export async function searchFullTrackSources(
   }> = [
     { providerId: "audius", run: () => searchAudius(normalized, signal) },
     { providerId: "openverse", run: () => searchOpenverse(normalized, signal) },
+    { providerId: "catalog-site", run: () => searchCcMixter(normalized, signal) },
     { providerId: "custom-url", run: async () => searchDirectAudio(normalized) },
   ];
 
