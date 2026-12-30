@@ -816,7 +816,7 @@ h1, h2, h3 { letter-spacing: -.03em; }
   border: 1px solid var(--line);
   border-radius: 8px;
   display: grid;
-  grid-template-columns: 50px minmax(0, 1fr) 52px 104px;
+  grid-template-columns: 50px minmax(0, 1fr) 52px;
   align-items: center;
   gap: 12px;
   background: var(--surface);
