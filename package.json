@@ -13,7 +13,5 @@
     "desktop:build": "npm run tauri:build --workspace @openmusic/web",
     "mobile:android:init": "npm run tauri:android:init --workspace @openmusic/web",
     "mobile:android:build": "npm run tauri:android:build --workspace @openmusic/web",
-    "mobile:ios:init": "npm run tauri:ios:init --workspace @openmusic/web",
-    "mobile:ios:build": "npm run tauri:ios:build --workspace @openmusic/web"
   }
 }
