@@ -542,7 +542,6 @@ export default function App() {
   const trayRef = useRef<TrayIcon | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
-  const mediaElementSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const visualizerLevelsRef = useRef<number[]>(Array(7).fill(0));
   const streamStatusRef = useRef(streamStatus);
   const currentFullTrackRef = useRef(currentFullTrack);
@@ -657,13 +656,14 @@ export default function App() {
         analyser.connect(context.destination);
         audioContextRef.current = context;
         analyserRef.current = analyser;
-        mediaElementSourceRef.current = source;
       }
     } catch {
       return;
     }
 
-    const frequencyData = new Uint8Array(analyserRef.current.frequencyBinCount);
+    const analyser = analyserRef.current;
+    if (!analyser) return;
+    const frequencyData = new Uint8Array(analyser.frequencyBinCount);
     const timer = window.setInterval(() => {
       const currentTrack = currentFullTrackRef.current;
       const activePlayback = streamStatusRef.current === "playing";
@@ -849,7 +849,7 @@ export default function App() {
     [likedIds, recentIds, dislikedIds, playlistTrackIds.join("|")],
   );
   const hasImportedWaveProfile = importedCatalogTracks.some((track) =>
-    likedIds.includes(track.id) || (importedLocalPlays[track.id] ?? 0) > 0,
+    likedIds.includes(track.id) || track.localPlays > 0 || (importedLocalPlays[track.id] ?? 0) > 0,
   );
   const hasPersonalWaveProfile = tasteTags.length > 0 || hasImportedWaveProfile;
 
@@ -2400,7 +2400,7 @@ export default function App() {
               max={100}
               step={1}
               value={volumePercent}
-              disabled={!currentFullTrack || Boolean(currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio")}
+              disabled={Boolean(currentFullTrack && currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio")}
               onChange={(event) => setVolumePercent(Number(event.target.value))}
               aria-label="Громкость воспроизведения"
             />
