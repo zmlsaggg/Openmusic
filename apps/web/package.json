@@ -11,7 +11,7 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "tauri:android:init": "tauri android init --ci --skip-targets-install",
-    "tauri:android:build": "tauri android build --apk",
+    "tauri:android:build": "tauri android build --apk"
   },
   "dependencies": {
     "@openmusic/core": "0.1.0",
