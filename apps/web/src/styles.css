@@ -645,6 +645,10 @@ h1, h2, h3 { letter-spacing: -.03em; }
 }
 .youtube-player-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; color: var(--muted); font-size: 12px; }
 .youtube-player-dock iframe, .soundcloud-player-dock iframe, .catalog-site-player-dock iframe { width: 100%; border: 0; border-radius: 6px; }
+.catalog-site-fallback { display: flex; gap: 14px; align-items: flex-start; }
+.catalog-site-fallback img { width: 84px; height: 84px; flex: 0 0 auto; border-radius: 7px; object-fit: cover; border: 1px solid var(--line); }
+.catalog-site-fallback p { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.catalog-site-fallback .primary-button { display: inline-flex; align-items: center; gap: 7px; }
 
 /* Player bar & queue ----------------------------------------------------- */
 .player-bar {

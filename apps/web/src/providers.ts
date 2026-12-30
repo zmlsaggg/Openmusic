@@ -534,10 +534,70 @@ async function searchOpenverse(query: string, signal?: AbortSignal): Promise<Ful
 }
 
 
+type CcMixterFile = {
+  file_name?: string;
+  download_url?: string;
+  file_format_info?: { mime_type?: string; ps?: string };
+};
+
+type CcMixterItem = {
+  upload_id?: number;
+  upload_name?: string;
+  user_name?: string;
+  user_real_name?: string;
+  file_page_url?: string;
+  license_url?: string;
+  license_name?: string;
+  files?: CcMixterFile[];
+};
+
+/** ccMixter publishes durations as "4:14". */
+function ccMixterDurationMs(value?: string): number {
+  if (!value) return 0;
+  const [minutes, seconds] = value.split(":").map((part) => Number(part));
+  if (!Number.isFinite(minutes) || !Number.isFinite(seconds)) return 0;
+  return Math.max(0, (minutes * 60 + seconds) * 1000);
+}
+
+/**
+ * ccMixter is used through its JSON API instead of the RSS feed: the feed only
+ * carries a link to the upload page, while the JSON record exposes the actual
+ * CC-BY audio file. That file plays in the player, so the source yields real
+ * full-length tracks instead of an un-frameable page.
+ */
+function normalizeCcMixterItem(item: CcMixterItem): FullTrackResult | null {
+  const title = item.upload_name?.trim() ?? "";
+  const artist = (item.user_real_name || item.user_name || "").trim();
+  const sourceUrl = safeHttpUrl(item.file_page_url);
+  const licenseUrl = safeHttpUrl(item.license_url);
+  const audioFile = (item.files ?? []).find((file) => {
+    const mime = file.file_format_info?.mime_type ?? "";
+    return /^audio\//i.test(mime) && Boolean(safeHttpUrl(file.download_url));
+  });
+  const streamUrl = safeHttpUrl(audioFile?.download_url);
+  if (!title || !artist || !sourceUrl || !streamUrl) return null;
+
+  return {
+    id: String(item.upload_id ?? streamUrl),
+    providerId: "catalog-site",
+    providerName: "ccMixter · CC BY",
+    title,
+    artist,
+    durationMs: ccMixterDurationMs(audioFile?.file_format_info?.ps),
+    sourceUrl,
+    streamUrl,
+    playbackKind: "audio",
+    licenseUrl,
+    licenseName: item.license_name?.trim() || "CC BY",
+    tags: [],
+    fullTrack: true,
+  };
+}
+
 async function searchCcMixter(query: string, signal?: AbortSignal): Promise<FullTrackResult[]> {
-  let xml = "";
+  let payload = "";
   if (isTauri()) {
-    xml = await invoke<string>("search_ccmixter", { query });
+    payload = await invoke<string>("search_ccmixter", { query });
   } else {
     const url = new URL("/api/ccmixter-search", window.location.origin);
     url.searchParams.set("q", query);
@@ -552,51 +612,30 @@ async function searchCcMixter(query: string, signal?: AbortSignal): Promise<Full
         method: "GET",
         signal: controller.signal,
         cache: "default",
-        headers: { Accept: "application/rss+xml,application/xml,text/xml;q=0.9" },
+        headers: { Accept: "application/json" },
       });
       if (!response.ok) throw new Error("ccMixter вернул HTTP " + response.status);
       const contentType = response.headers.get("content-type") ?? "";
-      if (!/xml|rss/i.test(contentType)) throw new Error("ccMixter API вернул неожиданный формат");
-      xml = await response.text();
+      if (!/json/i.test(contentType)) throw new Error("ccMixter API вернул неожиданный формат");
+      payload = await response.text();
     } finally {
       window.clearTimeout(timeout);
       signal?.removeEventListener("abort", abortParent);
     }
   }
 
-  if (signal?.aborted || xml.length > 1_000_000) return [];
-  const document = new DOMParser().parseFromString(xml, "application/xml");
-  if (document.querySelector("parsererror")) throw new Error("ccMixter вернул некорректный RSS");
-  const items = Array.from(document.getElementsByTagName("item"));
-  const tracks: FullTrackResult[] = [];
-
-  for (const item of items) {
-    const title = item.getElementsByTagName("title").item(0)?.textContent?.trim() ?? "";
-    const link = safeHttpUrl(item.getElementsByTagName("link").item(0)?.textContent?.trim());
-    const creatorNode = item.getElementsByTagNameNS("*", "creator").item(0);
-    const authorNode = item.getElementsByTagName("author").item(0);
-    const artist = (creatorNode?.textContent ?? authorNode?.textContent ?? "").trim();
-    const guid = item.getElementsByTagName("guid").item(0)?.textContent?.trim();
-    if (!title || !artist || !link) continue;
-
-    tracks.push({
-      id: guid || link,
-      providerId: "catalog-site",
-      providerName: "ccMixter · CC BY",
-      title,
-      artist,
-      durationMs: 0,
-      sourceUrl: link,
-      streamUrl: link,
-      playbackKind: "site",
-      licenseName: "CC BY",
-      tags: [],
-      fullTrack: true,
-    });
+  if (signal?.aborted || payload.length > 1_000_000) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    throw new Error("ccMixter вернул некорректный JSON");
   }
-  return tracks;
+  const items = Array.isArray(parsed) ? (parsed as CcMixterItem[]) : [];
+  return items
+    .map(normalizeCcMixterItem)
+    .filter((track): track is FullTrackResult => Boolean(track));
 }
-
 
 function isAllowedArchiveLicense(value: string): boolean {
   const license = value.toLowerCase();
@@ -1042,6 +1081,20 @@ function fold(value: string): string {
     .replace(/[^a-z0-9а-яё]+/gi, " ")
     .trim()
     .replace(/\s+/g, " ");
+}
+
+/**
+ * Results that can actually play inside OpenMusic: direct audio files and
+ * providers with a working embed. `playbackKind: "site"` means "open the page
+ * in a browser", which is not playback and must never be auto-selected.
+ */
+export function filterAutoPlayableResults(results: FullTrackResult[]): FullTrackResult[] {
+  return results.filter((track) => {
+    if (track.playbackKind === "site") return false;
+    if (track.playbackKind === "youtube") return Boolean(track.youtubeVideoId);
+    if (track.playbackKind === "soundcloud") return Boolean(track.sourceUrl);
+    return Boolean(track.streamUrl);
+  });
 }
 
 export function findBestTrackMatchForQuery(

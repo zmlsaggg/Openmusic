@@ -53,8 +53,8 @@ function artworkEndpoint(): Plugin {
 
 
 /**
- * Dev/preview twin of the `/api/charts` and `/api/preview` Pages Functions so
- * the home shelves and the 30s preview fallback work under `vite dev`.
+ * Dev twin of the `/api/charts` Pages Function so the home shelves work under
+ * `vite dev`. Preview audio is not served: OpenMusic never plays 30s previews.
  */
 function chartsEndpoints(): Plugin {
   const send = (response: import("http").ServerResponse, data: unknown, status = 200, cache = 0) => {
@@ -117,28 +117,12 @@ function chartsEndpoints(): Plugin {
           artist: row.artist?.name,
           album: row.album?.title,
           artworkUrl: row.album?.cover_xl ?? row.album?.cover_big ?? null,
-          previewUrl: row.preview ?? null,
           durationMs: typeof row.duration === "number" ? row.duration * 1000 : undefined,
           genres: [],
           source: "deezer",
           link: row.id ? "https://www.deezer.com/track/" + row.id : undefined,
         })).filter((track) => track.title && track.artist);
         send(response, { scope, country, source: "deezer", tracks }, 200, 900);
-      });
-
-      server.middlewares.use("/api/preview", async (request, response) => {
-        const url = new URL(request.url ?? "", "http://localhost");
-        const term = [url.searchParams.get("artist"), url.searchParams.get("title")].filter(Boolean).join(" ").trim();
-        if (term.length < 2) {
-          send(response, { previewUrl: null }, 400);
-          return;
-        }
-        const search = new URLSearchParams({ term, entity: "song", limit: "5", media: "music" });
-        const payload = await getJson<{ results?: Array<{ previewUrl?: string }> }>(
-          "https://itunes.apple.com/search?" + search.toString(),
-        );
-        const previewUrl = (payload?.results ?? []).map((item) => item.previewUrl).find((value) => typeof value === "string" && value.startsWith("https://")) ?? null;
-        send(response, { previewUrl }, 200, 86400);
       });
     },
   };
