@@ -461,7 +461,7 @@ pub async fn search_ccmixter(query: String) -> Result<String, String> {
     let mut url = Url::parse("https://ccmixter.org/api/query")
         .map_err(|error| format!("Некорректный адрес ccMixter: {error}"))?;
     url.query_pairs_mut()
-        .append_pair("f", "rss")
+        .append_pair("f", "json")
         .append_pair("search", query)
         .append_pair("search_type", "all")
         .append_pair("lic", "by")
@@ -469,7 +469,7 @@ pub async fn search_ccmixter(query: String) -> Result<String, String> {
 
     let response = client
         .get(url)
-        .header("Accept", "application/rss+xml,application/xml,text/xml;q=0.9")
+        .header("Accept", "application/json")
         .send()
         .await
         .map_err(|error| format!("ccMixter недоступен: {error}"))?;
@@ -487,16 +487,15 @@ pub async fn search_ccmixter(query: String) -> Result<String, String> {
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if !content_type.is_empty()
-        && !content_type.contains("xml")
-        && !content_type.contains("rss")
-    {
-        return Err("ccMixter вернул неожиданный формат вместо RSS.".to_string());
+    if !content_type.is_empty() && !content_type.contains("json") {
+        return Err("ccMixter вернул неожиданный формат вместо JSON.".to_string());
     }
 
-    let xml = read_bounded(response, 1_000_000).await?;
-    if xml.trim().is_empty() {
-        return Err("ccMixter вернул пустой RSS.".to_string());
+    // The JSON API exposes the actual CC-BY audio file of each upload; the RSS
+    // feed only carried upload pages that cannot be embedded.
+    let payload = read_bounded(response, 1_000_000).await?;
+    if payload.trim().is_empty() {
+        return Err("ccMixter вернул пустой ответ.".to_string());
     }
-    Ok(xml)
+    Ok(payload)
 }

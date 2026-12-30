@@ -3,8 +3,8 @@
  *
  * Metadata comes from the same-origin `/api/charts` function (Deezer charts for
  * the world and genres, Apple storefront RSS for the listener's country). The
- * feed is cached per session, and preview audio is resolved lazily through
- * `/api/preview` only when a full track cannot be found for a chart row.
+ * feed is cached per session. Chart rows carry metadata only: audio always comes
+ * from a full-length provider stream, never from a 30-second preview.
  */
 
 export type ChartScope = "world" | "local";
@@ -16,7 +16,6 @@ export type ChartEntry = {
   artist: string;
   album?: string;
   artworkUrl?: string | null;
-  previewUrl?: string | null;
   durationMs?: number;
   genres: string[];
   source: "deezer" | "apple";
@@ -98,7 +97,6 @@ function fromDeezer(rows: DeezerRow[]): ChartEntry[] {
     artist: row.artist?.name ?? "",
     album: row.album?.title,
     artworkUrl: row.album?.cover_xl ?? row.album?.cover_big ?? null,
-    previewUrl: row.preview ?? null,
     durationMs: typeof row.duration === "number" ? row.duration * 1000 : undefined,
     genres: [],
     source: "deezer" as const,
@@ -122,7 +120,6 @@ function fromApple(rows: AppleRow[]): ChartEntry[] {
     title: row.name ?? "",
     artist: row.artistName ?? "",
     artworkUrl: row.artworkUrl100?.replace(/\/\d+x\d+bb\./, "/600x600bb.") ?? null,
-    previewUrl: null,
     genres: (row.genres ?? []).map((genre) => genre.name ?? "").filter((name) => name && name.toLowerCase() !== "music"),
     source: "apple" as const,
     link: row.url,
@@ -200,7 +197,6 @@ function normalizeEntries(rows: unknown): ChartEntry[] {
       artist: typeof entry.artist === "string" ? entry.artist : "",
       album: typeof entry.album === "string" ? entry.album : undefined,
       artworkUrl: typeof entry.artworkUrl === "string" ? entry.artworkUrl : null,
-      previewUrl: typeof entry.previewUrl === "string" ? entry.previewUrl : null,
       durationMs: typeof entry.durationMs === "number" ? entry.durationMs : undefined,
       genres: Array.isArray(entry.genres) ? entry.genres.filter((genre): genre is string => typeof genre === "string") : [],
       source: entry.source === "apple" ? "apple" : "deezer",
@@ -263,35 +259,5 @@ export async function fetchChartFeed(options: {
     return { scope, country, genre: genre || null, source: "deezer", tracks };
   } finally {
     window.clearTimeout(timer);
-  }
-}
-
-/** Resolve the public 30-second preview for a row that has no audio attached. */
-export async function resolvePreviewUrl(artist: string, title: string): Promise<string | null> {
-  const url = new URL("/api/preview", window.location.origin);
-  url.searchParams.set("artist", artist);
-  url.searchParams.set("title", title);
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 6000);
-  try {
-    const response = await fetch(url.toString(), { signal: controller.signal, headers: { Accept: "application/json" } });
-    if (!response.ok) return null;
-    const payload = (await response.json()) as { previewUrl?: unknown };
-    if (typeof payload.previewUrl === "string" && payload.previewUrl.startsWith("https://")) return payload.previewUrl;
-  } catch {
-    // Fall through to the direct iTunes lookup.
-  } finally {
-    window.clearTimeout(timer);
-  }
-
-  try {
-    const search = new URLSearchParams({ term: artist + " " + title, entity: "song", limit: "5", media: "music" });
-    const response = await fetch("https://itunes.apple.com/search?" + search.toString(), { headers: { Accept: "application/json" } });
-    if (!response.ok) return null;
-    const payload = (await response.json()) as { results?: Array<{ previewUrl?: string }> };
-    const found = (payload.results ?? []).map((item) => item.previewUrl).find((value) => typeof value === "string" && value.startsWith("https://"));
-    return found ?? null;
-  } catch {
-    return null;
   }
 }

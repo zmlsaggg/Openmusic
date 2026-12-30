@@ -38,7 +38,7 @@ import { useArtwork } from "./artwork";
 import { buildRadioQueue, getTasteTags, recommendTracks, type ListeningEvent, type WaveMode } from "./recommendations";
 import { fetchLiveRadioTracks, getCachedLiveRadioTracks, type LiveRadioTrack } from "./liveCatalog";
 import { markAudioDead, markAudioPlayable } from "./playability";
-import { CHART_GENRES, fetchChartFeed, getCachedChartFeed, resolvePreviewUrl, type ChartEntry } from "./chartsFeed";
+import { CHART_GENRES, fetchChartFeed, getCachedChartFeed, type ChartEntry } from "./chartsFeed";
 import { countryName, detectCountry, getSavedCountry, saveCountry, type CountryInfo } from "./locale";
 import {
   formatDuration,
@@ -61,6 +61,7 @@ import {
   type FullTrackResult,
   type MusicSourceId,
   type ProviderSearchResult,
+  filterAutoPlayableResults,
 } from "./providers";
 import { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
 import { CATALOG_SEARCH_SOURCES, DEFAULT_ENABLED_CATALOG_SOURCE_IDS, searchCatalogNetwork } from "./catalog/CatalogNetworkSearch";
@@ -68,7 +69,7 @@ import { catalogAudioModeLabel } from "./catalog/siteAdapters";
 import { PopularityEngine } from "./catalog/PopularityEngine";
 import { censorExplicitText, getChartMonthKey, loadLocalFanChart, loadMonthlyFanChart, recordFanChartEvent, type FanChartEntry, type FanChartSnapshot } from "./fanChart";
 import type { ImportedCollection, ImportedTrack, SourceImportInput } from "./catalog/types";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { Image } from "@tauri-apps/api/image";
 import { TrayIcon } from "@tauri-apps/api/tray";
@@ -144,6 +145,24 @@ function isNewerVersion(candidate: string, current: string): boolean {
   }
   return false;
 }
+
+/**
+ * Open a public page outside the app. Inside the web build a normal new tab is
+ * enough; the desktop webview cannot hand URLs to the OS by itself, so it goes
+ * through the native command instead.
+ */
+function openExternalPage(url: string) {
+  if (!/^https?:\/\//i.test(url)) return;
+  if (isTauri()) {
+    void invoke("open_external", { url }).catch(() => undefined);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+/** 44-byte silent WAV: used only to unlock the audio element on a real gesture. */
+const SILENT_AUDIO_DATA_URI =
+  "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQAAAAA=";
 
 function createEqualizerIcon(levels: number[]): Uint8Array {
   const size = 32;
@@ -599,8 +618,7 @@ export default function App() {
   });
   const [visualizerLevels, setVisualizerLevels] = useState<number[]>(Array(7).fill(0));
   const trayRef = useRef<TrayIcon | null>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
+  const audioUnlockedRef = useRef(false);
   const visualizerLevelsRef = useRef<number[]>(Array(7).fill(0));
   const streamStatusRef = useRef(streamStatus);
   const currentFullTrackRef = useRef(currentFullTrack);
@@ -730,6 +748,48 @@ export default function App() {
     if (audioRef.current) audioRef.current.volume = volumePercent / 100;
   }, [volumePercent]);
 
+  /**
+   * Browsers only allow audio playback that starts inside a user gesture. The
+   * real play() call happens after an async provider search, so it is outside
+   * that gesture and Chrome/WebView2 rejects it — the player stays silent and
+   * looks broken. Playing a silent sample once during the first interaction
+   * unlocks the element for the rest of the session.
+   */
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    const unlock = () => {
+      if (audioUnlockedRef.current) return;
+      if (audio.getAttribute("src")) {
+        audioUnlockedRef.current = true;
+        return;
+      }
+      audioUnlockedRef.current = true;
+      const previousVolume = audio.volume;
+      audio.volume = 0;
+      audio.src = SILENT_AUDIO_DATA_URI;
+      audio.play()
+        .then(() => {
+          audio.pause();
+          audio.currentTime = 0;
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          audio.removeAttribute("src");
+          audio.load();
+          audio.volume = previousVolume;
+        });
+    };
+
+    window.addEventListener("pointerdown", unlock, { passive: true });
+    window.addEventListener("keydown", unlock);
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
+
   useEffect(() => {
     if (!isTauri() || !/Windows/i.test(navigator.userAgent)) return;
     let active = true;
@@ -793,48 +853,28 @@ export default function App() {
 
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio || typeof AudioContext === "undefined") return;
+    if (!audio) return;
 
-    try {
-      let context = audioContextRef.current;
-      if (!context) {
-        context = new AudioContext();
-        const analyser = context.createAnalyser();
-        analyser.fftSize = 512;
-        analyser.smoothingTimeConstant = 0.78;
-        const source = context.createMediaElementSource(audio);
-        source.connect(analyser);
-        analyser.connect(context.destination);
-        audioContextRef.current = context;
-        analyserRef.current = analyser;
-      }
-    } catch {
-      return;
-    }
-
-    const analyser = analyserRef.current;
-    if (!analyser) return;
-    const frequencyData = new Uint8Array(analyser.frequencyBinCount);
+    // Playback never goes through a Web Audio graph. Routing a cross-origin
+    // stream through MediaElementAudioSourceNode silences it unless the CDN
+    // sends CORS headers, and a suspended AudioContext plays nothing at all.
+    // The visualizer is therefore derived from the playback state instead.
     const timer = window.setInterval(() => {
       const currentTrack = currentFullTrackRef.current;
       const activePlayback = streamStatusRef.current === "playing";
       const isNativeAudioPlaying = !audio.paused && !audio.ended && (!currentTrack?.playbackKind || currentTrack.playbackKind === "audio");
       let targets = Array(7).fill(0) as number[];
 
-      if (isNativeAudioPlaying && analyserRef.current) {
-        analyserRef.current.getByteFrequencyData(frequencyData);
+      if (isNativeAudioPlaying) {
+        // Deterministic pseudo-spectrum driven by the real playback position:
+        // lively, cheap, and it never touches the audio path.
+        const position = audio.currentTime;
         targets = targets.map((_, band) => {
-          const start = Math.floor(Math.pow(band / 7, 2.15) * frequencyData.length);
-          const end = Math.max(start + 1, Math.floor(Math.pow((band + 1) / 7, 2.15) * frequencyData.length));
-          let total = 0;
-          for (let index = start; index < end; index += 1) total += frequencyData[index];
-          const average = total / (end - start);
-          return Math.max(0, Math.min(1, (average - 16) / 190));
+          const weight = 0.28 + ((band + 1) / 7) * 0.34;
+          const wave = Math.sin(position * (2.4 + band * 0.37) + band * 1.15);
+          const shimmer = Math.sin(position * (6.1 + band * 0.9) + band * 2.4) * 0.35;
+          return Math.max(0.05, Math.min(1, Math.abs(wave + shimmer) * weight + 0.12));
         });
-        if (Math.max(...targets) < 0.025) {
-          const pulse = 0.15 + Math.abs(Math.sin(audio.currentTime * 2.2)) * 0.17;
-          targets = targets.map((_, index) => pulse * (0.65 + Math.abs(Math.sin(audio.currentTime * 1.7 + index * 0.8)) * 0.35));
-        }
       } else if (activePlayback && currentTrack && currentTrack.playbackKind && currentTrack.playbackKind !== "audio") {
         // External iframe players do not expose their audio samples; show a playback-state animation instead.
         const time = performance.now() / 260;
@@ -868,11 +908,7 @@ export default function App() {
       }
     }, 80);
 
-    return () => {
-      window.clearInterval(timer);
-      // Keep the one-per-element MediaElementAudioSourceNode alive. React StrictMode
-      // replays effects in development and the browser forbids creating a second one.
-    };
+    return () => window.clearInterval(timer);
   }, []);
   useEffect(() => writeStorage("openmusic:imported-local-plays", importedLocalPlays), [importedLocalPlays]);
 
@@ -1038,7 +1074,7 @@ export default function App() {
           setProviderResults(mergedResult);
           if (autoPlayQueryRef.current === query.trim()) {
             autoPlayQueryRef.current = null;
-            const candidate = findBestTrackMatchForQuery(query, mergedResult.tracks);
+            const candidate = findBestTrackMatchForQuery(query, filterAutoPlayableResults(mergedResult.tracks));
             if (candidate) {
               void playFullTrack(candidate, mergedResult.tracks);
             } else {
@@ -1313,6 +1349,8 @@ export default function App() {
     }
 
     if (track.playbackKind === "site") {
+      // Catalogue pages almost always send X-Frame-Options/CSP frame-ancestors,
+      // so embedding them produced an empty player. Offer the page itself.
       audioRef.current?.pause();
       setYoutubeTrack(null);
       setSoundCloudTrack(null);
@@ -1320,8 +1358,8 @@ export default function App() {
       setCurrentFullTrack(track);
       setPlaybackTime(0);
       setPlaybackDuration(track.durationMs / 1000);
-      setStreamStatus("paused");
-      setStreamMessage("Оригинальный плеер каталога · нажми Play внутри встроенной страницы");
+      setStreamStatus("error");
+      setStreamMessage("Трек звучит только на сайте-источнике — встроить его плеер нельзя. Открой страницу трека.");
       recordChartView(track);
       return;
     }
@@ -1399,7 +1437,21 @@ export default function App() {
           audio.src = candidate.streamUrl;
           audio.load();
           audio.play().catch((error: unknown) => {
-            finish(error instanceof Error ? error : new Error("Браузер не разрешил воспроизведение"));
+            const name = error instanceof DOMException ? error.name : "";
+            if (name !== "NotAllowedError") {
+              finish(error instanceof Error ? error : new Error("Браузер не разрешил воспроизведение"));
+              return;
+            }
+            // Autoplay policy rejected the programmatic play. Muted playback is
+            // always allowed, so start muted and unmute as soon as it runs.
+            audio.muted = true;
+            audio.play().then(() => {
+              audio.muted = false;
+              audio.volume = volumePercent / 100;
+            }).catch(() => {
+              audio.muted = false;
+              finish(new Error("Браузер не разрешил воспроизведение"));
+            });
           });
         });
 
@@ -1414,7 +1466,8 @@ export default function App() {
         recordChartView(candidate);
         return;
       } catch (error) {
-        if ((candidate.playbackKind ?? "audio") === "audio") markAudioDead(candidate.streamUrl);
+        const blockedByPolicy = error instanceof DOMException && error.name === "NotAllowedError";
+        if ((candidate.playbackKind ?? "audio") === "audio" && !blockedByPolicy) markAudioDead(candidate.streamUrl);
         lastError = error instanceof Error ? error.message : "Не удалось открыть источник";
       }
     }
@@ -1477,7 +1530,7 @@ export default function App() {
     if (query.trim() === term) {
       void searchFullTrackSources(term).then((result) => {
         setProviderResults(result);
-        const candidate = findBestTrackMatchForQuery(term, result.tracks);
+        const candidate = findBestTrackMatchForQuery(term, filterAutoPlayableResults(result.tracks));
         if (candidate) {
           void playFullTrack(candidate, result.tracks);
         } else {
@@ -1738,7 +1791,7 @@ export default function App() {
       }
 
       const result = await searchFullTrackSources(track.artist + " " + track.title);
-      const match = findBestTrackMatchForQuery(track.artist + " " + track.title, result.tracks);
+      const match = findBestTrackMatchForQuery(track.artist + " " + track.title, filterAutoPlayableResults(result.tracks));
       if (match) {
         await playFullTrack(match, result.tracks);
         countImportedPlay(track.id);
@@ -1802,9 +1855,9 @@ export default function App() {
   }
 
   /**
-   * Chart rows have no stream of their own. Resolve one through the providers —
-   * which now probe playability before returning — and only fall back to the
-   * public 30-second preview when no full source can be played.
+   * Chart rows have no stream of their own. Resolve a full-length source through
+   * the providers, which probe playability before returning. Previews are never
+   * played: a 30-second demo is not the track the listener asked for.
    */
   async function playChartEntryTrack(entry: ChartEntry) {
     const trackId = "chart:" + entry.source + ":" + entry.id;
@@ -1826,38 +1879,21 @@ export default function App() {
     try {
       const result = await searchFullTrackSources(term);
       setProviderResults(result);
-      const candidate = findBestTrackMatchForQuery(term, result.tracks);
+      // Only full-length sources are auto-played: a 30-second preview or a page
+      // that has to be opened in a browser is not playback.
+      const candidate = findBestTrackMatchForQuery(term, filterAutoPlayableResults(result.tracks));
       if (candidate) {
         await playFullTrack(candidate, result.tracks);
         return;
       }
     } catch {
-      // Fall through to the preview fallback below.
-    }
-
-    const previewUrl = entry.previewUrl ?? await resolvePreviewUrl(entry.artist, entry.title);
-    if (previewUrl) {
-      const preview: FullTrackResult = {
-        id: "preview:" + entry.id,
-        providerId: "catalog-site",
-        providerName: "Предпросмотр · 30 секунд",
-        title: entry.title,
-        artist: entry.artist,
-        album: entry.album,
-        durationMs: 30000,
-        artworkUrl: entry.artworkUrl ?? undefined,
-        sourceUrl: entry.link ?? "https://music.apple.com",
-        streamUrl: previewUrl,
-        playbackKind: "audio",
-        tags: entry.genres,
-        fullTrack: true,
-      };
-      await playFullTrack(preview, [preview]);
-      return;
+      // An error here only means "no full stream found"; reported below.
     }
 
     setStreamStatus("error");
-    setStreamMessage("Для этого трека не нашлось доступного потока");
+    setStreamMessage(
+      "Полной записи не нашлось: только предпросмотры или страницы сайтов. Открой трек в источнике из списка ниже.",
+    );
   }
 
   function playWaveTrack(track: Track) {
@@ -2905,12 +2941,12 @@ export default function App() {
             referrerPolicy="strict-origin-when-cross-origin"
             allowFullScreen
           />
-          <a href={youtubeTrack.sourceUrl} target="_blank" rel="noreferrer">Открыть на YouTube <ExternalLink size={12} /></a>
+          <a href={youtubeTrack.sourceUrl} target="_blank" rel="noreferrer" onClick={(event) => { if (isTauri()) { event.preventDefault(); openExternalPage(youtubeTrack.sourceUrl); } }}>Открыть на YouTube <ExternalLink size={12} /></a>
         </aside>
       )}
 
       {catalogSiteTrack && (
-        <aside className="youtube-player-dock catalog-site-player-dock" aria-label="Оригинальный плеер музыкального каталога">
+        <aside className="youtube-player-dock catalog-site-player-dock" aria-label="Источник трека">
           <div className="youtube-player-head">
             <div><strong>{catalogSiteTrack.title}</strong><span>{catalogSiteTrack.artist} · {catalogSiteTrack.providerName}</span></div>
             <button className="icon-button" onClick={() => {
@@ -2918,15 +2954,19 @@ export default function App() {
               setCurrentFullTrack((current) => current?.providerId === "catalog-site" ? null : current);
               setStreamStatus("idle");
               setStreamMessage("");
-            }} aria-label="Закрыть плеер каталога"><X size={16} /></button>
+            }} aria-label="Закрыть панель источника"><X size={16} /></button>
           </div>
-          <iframe
-            src={catalogSiteTrack.sourceUrl}
-            title={catalogSiteTrack.title + " — " + catalogSiteTrack.artist + " · " + catalogSiteTrack.providerName}
-            allow="autoplay; encrypted-media; picture-in-picture"
-            referrerPolicy="strict-origin-when-cross-origin"
-          />
-          <a href={catalogSiteTrack.sourceUrl} target="_blank" rel="noreferrer">Открыть оригинальную страницу <ExternalLink size={12} /></a>
+          <div className="catalog-site-fallback">
+            {catalogSiteTrack.artworkUrl && (
+              <img src={catalogSiteTrack.artworkUrl} alt="" loading="lazy" />
+            )}
+            <div>
+              <p>Сайт-источник не разрешает встраивать свой плеер в другие приложения, поэтому здесь его нет — иначе оставался пустой экран.</p>
+              <button className="primary-button" onClick={() => openExternalPage(catalogSiteTrack.sourceUrl)}>
+                Открыть страницу трека в браузере <ExternalLink size={14} />
+              </button>
+            </div>
+          </div>
         </aside>
       )}
 
@@ -2947,17 +2987,14 @@ export default function App() {
             allow="autoplay"
             referrerPolicy="strict-origin-when-cross-origin"
           />
-          <a href={soundCloudTrack.sourceUrl} target="_blank" rel="noreferrer">Открыть оригинал на SoundCloud <ExternalLink size={12} /></a>
+          <a href={soundCloudTrack.sourceUrl} target="_blank" rel="noreferrer" onClick={(event) => { if (isTauri()) { event.preventDefault(); openExternalPage(soundCloudTrack.sourceUrl); } }}>Открыть оригинал на SoundCloud <ExternalLink size={12} /></a>
         </aside>
       )}
 
       <audio
         ref={audioRef}
         preload="none"
-        onPlay={() => {
-          const context = audioContextRef.current;
-          if (context?.state === "suspended") void context.resume().catch(() => undefined);
-        }}
+        onPlay={() => setStreamStatus((status) => (status === "connecting" ? "playing" : status))}
         onTimeUpdate={(event) => {
           const time = event.currentTarget.currentTime;
           setPlaybackTime(time);

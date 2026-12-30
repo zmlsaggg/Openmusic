@@ -9,7 +9,7 @@ export const onRequest = async ({ request }: { request: Request }): Promise<Resp
   }
 
   const target = new URL("https://ccmixter.org/api/query");
-  target.searchParams.set("f", "rss");
+  target.searchParams.set("f", "json");
   target.searchParams.set("search", query);
   target.searchParams.set("search_type", "all");
   target.searchParams.set("lic", "by");
@@ -27,7 +27,7 @@ export const onRequest = async ({ request }: { request: Request }): Promise<Resp
       redirect: "follow",
       headers: {
         "User-Agent": "OpenMusic/0.1 (+https://github.com/zmlsaggg/Openmusic)",
-        Accept: "application/rss+xml,application/xml,text/xml;q=0.9",
+        Accept: "application/json",
       },
       signal: controller.signal,
     });
@@ -54,7 +54,7 @@ export const onRequest = async ({ request }: { request: Request }): Promise<Resp
       });
     }
     const type = response.headers.get("content-type") ?? "";
-    if (type && !/xml|rss/i.test(type)) {
+    if (type && !/json/i.test(type)) {
       return new Response(JSON.stringify({ error: "ccMixter returned an unexpected response type." }), {
         status: 502,
         headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
@@ -64,7 +64,7 @@ export const onRequest = async ({ request }: { request: Request }): Promise<Resp
     return new Response(xml, {
       status: 200,
       headers: {
-        "Content-Type": "application/rss+xml; charset=utf-8",
+        "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "private, max-age=30",
         "X-Content-Type-Options": "nosniff",
       },

@@ -73,11 +73,18 @@ Every row carries a human-readable reason (`похоже на …`, `рядом 
 
 Home shelves are not hardcoded. `functions/api/charts.ts` aggregates keyless public charts behind a same-origin endpoint, mirrored by a Vite dev middleware:
 
-- **Мир** — Deezer's public chart (with 30-second preview URLs).
+- **Мир** — Deezer's public chart (metadata only).
 - **Страна** — Apple's `most-played` storefront feed for the listener's own country, detected once via keyless IP geolocation (`apps/web/src/locale.ts`) and switchable on the charts page.
 - **Жанры** — Deezer genre charts (pop, hip-hop, rock, dance, R&B, alternative, electronic, metal, jazz, classical, reggae, folk, soul, latin, soundtracks).
 
-The pool also includes live, keyless Audius trending tracks (`apps/web/src/liveCatalog.ts`), which ship real artwork and playable full streams. Chart rows resolve a playable source on click and fall back to a 30-second public preview (`/api/preview`) only when no full source exists.
+The pool also includes live, keyless Audius trending tracks (`apps/web/src/liveCatalog.ts`), which ship real artwork and playable full streams. Chart rows resolve a full-length source on click. Previews are never played: if a track has no full-length stream, the player says so instead of running a 30-second demo.
+
+Playback rules that keep the player honest:
+
+- Audio is played by a plain HTML audio element. Streams are never routed through a Web Audio graph, because a cross-origin CDN without CORS headers (or a suspended `AudioContext`) turns that into silence while the UI claims it is playing.
+- The first user gesture unlocks the element, and a playback blocked by the autoplay policy is retried muted-then-unmuted, so a track that starts after an async provider search still plays.
+- Catalogue pages that forbid framing are no longer embedded as an empty player: the player panel explains it and offers the original page, opened through the native `open_external` command in the desktop build.
+- ccMixter is read through its JSON API, so it contributes real CC-BY audio files instead of page links.
 
 ## Playability checks
 
@@ -152,6 +159,7 @@ OpenMusic has a Tauri 2 Android build command and a GitHub Actions workflow that
 - [Catalog aggregator implementation plan](docs/catalog-aggregator-plan.md)
 - [Architecture](docs/architecture.md)
 - [Provider and content policy](docs/provider-policy.md)
+- [Playback pipeline](docs/playback.md)
 - [Mobile builds](docs/mobile-builds.md)
 
 ## Releases
