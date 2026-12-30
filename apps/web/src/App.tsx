@@ -2168,7 +2168,6 @@ export default function App() {
           { label: "Чарт", page: "charts" as Page, href: "#/charts", icon: Trophy },
           { label: "Поиск", page: "search" as Page, href: "#/search", icon: Search },
           { label: "Музыка", page: "library" as Page, href: "#/library", icon: Library },
-          { label: "Любимое", page: "liked" as Page, href: "#/liked", icon: Heart },
           { label: "Перенос", page: "imports" as Page, href: "#/imports", icon: ListMusic },
         ].map((item) => (
           <NavigationLink key={item.page} href={item.href} label={item.label} icon={item.icon} active={activePage === item.page} />
