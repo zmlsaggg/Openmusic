@@ -56,7 +56,7 @@ const SITES: CatalogSite[] = [
   { id: "free-music-ws", origin: "https://free-music.ws", host: "free-music.ws" },
   { id: "mp3park", origin: "https://mp3park.net", host: "mp3park.net" },
   { id: "music-fc", origin: "https://music-fc.ru", host: "music-fc.ru" },
-  { id: "mp3-pm", origin: "https://mp3.pm", host: "mp3.pm" },
+
   { id: "lyrics-pesni", origin: "https://lyrics-pesni.com", host: "lyrics-pesni.com" },
   { id: "drivemusic", origin: "https://drivemusic.club", host: "drivemusic.club" },
 ];
