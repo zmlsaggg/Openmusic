@@ -2019,7 +2019,7 @@ export default function App() {
 
           {page === "search" && (
             <>
-              <div className="page-intro"><h1>Поиск</h1><span>{query ? filteredTracks.length + " результатов" : "Весь каталог"}</span></div>
+              <div className="page-intro"><h1>Поиск</h1></div>
               <label className="search-large">
                 <Search size={19} />
                 <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Что будем искать?" autoFocus />
@@ -2030,7 +2030,6 @@ export default function App() {
               <section className="home-section search-local-section">
                 <div className="section-heading">
                   <h2>Каталог</h2>
-                  {providerSearchLoading && <span className="provider-count">Поиск…</span>}
                 </div>
                 {filteredTracks.length > 0 && renderTrackRows(filteredTracks)}
                 {displayProviderTracks.length > 0 && (
