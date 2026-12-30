@@ -811,7 +811,7 @@ export function getMusicProviders(): ProviderHealth[] {
       name: "MP3 / community catalogs",
       configured: true,
       state: "ready",
-      detail: "14 priority HTML search adapters · original site player where embedding is allowed",
+      detail: "4 primary HTML sources with fallback catalog tiers · original site player where embedding is allowed",
     },
     {
       id: "custom-url",
