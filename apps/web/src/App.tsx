@@ -652,7 +652,7 @@ export default function App() {
         const analyser = context.createAnalyser();
         analyser.fftSize = 512;
         analyser.smoothingTimeConstant = 0.78;
-        const source = audio.createMediaElementSource();
+        const source = context.createMediaElementSource(audio);
         source.connect(analyser);
         analyser.connect(context.destination);
         audioContextRef.current = context;
