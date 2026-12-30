@@ -63,7 +63,9 @@ export class CatalogAggregatorService {
     try {
       const result = await source.import(input, context);
       if (!result.tracks.length) throw new Error("Источник не вернул ни одного трека.");
-      const validated = await this.validateResult(result, context.signal);
+      const validated = context.skipValidation
+        ? result
+        : await this.validateResult(result, context.signal);
       const tracks = this.dedupeTracks(validated.tracks);
       const scored = this.popularity.rank(tracks);
       this.sourceHealth.set(source.id, {
