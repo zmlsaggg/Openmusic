@@ -32,7 +32,7 @@ export type RecommendationCandidate = {
 
 export type ListeningEvent = {
   trackId: string;
-  type: "play" | "finish" | "skip" | "like" | "unlike" | "dislike" | "playlist";
+  type: "play" | "finish" | "skip" | "dwell" | "like" | "unlike" | "dislike" | "playlist";
   at: number;
   positionRatio?: number;
 };
@@ -48,12 +48,23 @@ export type RecommendationSignals = {
   now?: number;
 };
 
+/**
+ * Wave modes are listener-facing switches, not decoration:
+ * - for-you   balanced taste profile (default)
+ * - taste     purest "your taste": closest to what you actually love
+ * - discover  novelty: low artist/popularity bias, high exploration
+ * - familiar  trusted rotation: artists you already return to
+ * - radio     continuous similarity walk from the current seed
+ */
+export type WaveMode = "for-you" | "taste" | "discover" | "familiar" | "radio";
+
 export type RecommendationOptions = {
   mood?: string;
   limit?: number;
   rotation?: number;
   seedTrackId?: string;
   mode?: "wave" | "radio";
+  waveMode?: WaveMode;
   excludeIds?: string[];
   exploration?: number;
 };
@@ -82,6 +93,7 @@ const EVENT_WEIGHT: Record<ListeningEvent["type"], number> = {
   like: 6,
   playlist: 3.6,
   finish: 2.8,
+  dwell: 1.9,
   play: 0.95,
   skip: -1.5,
   unlike: -1.5,
@@ -395,6 +407,25 @@ function mmrSelect<T extends RecommendationCandidate>(
   return selected;
 }
 
+type WaveModeTuning = {
+  taste: number;
+  neighbours: number;
+  seed: number;
+  cooccurrence: number;
+  artist: number;
+  popularity: number;
+  exploration?: number;
+  novelty?: number;
+};
+
+const WAVE_MODE_TUNING: Record<WaveMode, WaveModeTuning> = {
+  "for-you": { taste: 1, neighbours: 1, seed: 1, cooccurrence: 1, artist: 1, popularity: 1 },
+  taste: { taste: 1.35, neighbours: 1.25, seed: 0, cooccurrence: 1.3, artist: 1.1, popularity: 0.35, exploration: 0.02 },
+  discover: { taste: 1.05, neighbours: 0.9, seed: 0.4, cooccurrence: 0.5, artist: 0.15, popularity: 0.45, exploration: 0.55, novelty: 1.5 },
+  familiar: { taste: 1, neighbours: 1.1, seed: 1.1, cooccurrence: 1.4, artist: 1.9, popularity: 1.35, exploration: 0.05 },
+  radio: { taste: 1, neighbours: 1, seed: 1, cooccurrence: 1, artist: 1, popularity: 1 },
+};
+
 export function recommendTracks<T extends RecommendationCandidate>(
   catalogue: T[],
   signals: RecommendationSignals,
@@ -444,7 +475,10 @@ export function recommendTracks<T extends RecommendationCandidate>(
   const seedVector = seedId ? vectors.get(seedId) : undefined;
 
   const hasTasteProfile = positive.length > 0;
-  const exploration = Math.max(0, Math.min(1, options.exploration ?? (hasTasteProfile ? 0.16 : 0.3)));
+  const waveMode: WaveMode = options.waveMode ?? (mode === "radio" ? "radio" : "for-you");
+  const modeTuning = WAVE_MODE_TUNING[waveMode];
+  const defaultExploration = modeTuning.exploration ?? (hasTasteProfile ? 0.16 : 0.3);
+  const exploration = Math.max(0, Math.min(1, options.exploration ?? defaultExploration));
   const targetMood = mood ? normalize(mood) : "";
   const eligible = catalogue.filter((track) =>
     !disliked.has(track.id) &&
@@ -480,12 +514,15 @@ export function recommendTracks<T extends RecommendationCandidate>(
       }
     }
 
-    const artistScore = Math.min(6, Math.log2(1 + (artistAffinity.get(artist) ?? 0)) * 1.35);
+    const artistScore = Math.min(6, Math.log2(1 + (artistAffinity.get(artist) ?? 0)) * 1.35 * modeTuning.artist);
     const avoidance = artistAvoidance.get(artist) ?? 0;
     const recentIndex = recent.get(track.id);
     const repeatPenalty = recentIndex === undefined ? 0 : Math.max(1.1, 4.5 - recentIndex * 0.22);
     const popularity = Math.max(0, Math.min(100, track.popularity)) / 100;
-    const qualityPrior = Math.log2(1 + popularity * 100) * (hasTasteProfile ? 0.24 : 0.62);
+    const qualityPrior = Math.log2(1 + popularity * 100) * (hasTasteProfile ? 0.24 : 0.62) * modeTuning.popularity;
+    const noveltyBonus = modeTuning.novelty && !recent.has(track.id) && !(artistAffinity.get(artist) ?? 0)
+      ? modeTuning.novelty
+      : 0;
     const playBoost = Math.min(1.8, Math.log2((track.localPlays ?? 0) + 1) * 0.36);
 
     const moodBonus = targetMood && track.moods.some((value) => normalize(value) === targetMood) ? 1.8 : 0;
@@ -494,10 +531,10 @@ export function recommendTracks<T extends RecommendationCandidate>(
 
     const components = hasTasteProfile
       ? {
-          taste: tasteSimilarity * (mode === "radio" ? 3.6 : 5.2),
-          neighbours: neighbourSimilarity * 2.6,
-          seed: seedSimilarity * (mode === "radio" ? 4.8 : 1.2),
-          cooccurrence: Math.min(1.8, cooccurrenceScore),
+          taste: tasteSimilarity * (mode === "radio" ? 3.6 : 5.2) * modeTuning.taste,
+          neighbours: neighbourSimilarity * 2.6 * modeTuning.neighbours,
+          seed: seedSimilarity * (mode === "radio" ? 4.8 : 1.2) * modeTuning.seed,
+          cooccurrence: Math.min(1.8, cooccurrenceScore) * modeTuning.cooccurrence,
           artist: artistScore * 0.55,
           prior: qualityPrior + playBoost,
         }
@@ -520,6 +557,7 @@ export function recommendTracks<T extends RecommendationCandidate>(
       components.artist +
       components.prior +
       moodBonus +
+      noveltyBonus +
       explorationBonus -
       avoidance * 4.2 -
       repeatPenalty +

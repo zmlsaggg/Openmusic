@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { scoreTrackMatch } from "./catalog/trackMatching";
+import { filterPlayableResultsDetailed } from "./playability";
 
 export type MusicSourceId =
   | "audius"
@@ -960,6 +961,8 @@ export function getMusicProviders(): ProviderHealth[] {
 export type ProviderSearchResult = {
   tracks: FullTrackResult[];
   failures: Array<{ providerId: MusicSourceId; message: string }>;
+  /** How many audio candidates were actually probed and how many were dead. */
+  checked?: { probed: number; dropped: number };
 };
 
 export async function searchFullTrackSources(
@@ -1024,7 +1027,11 @@ export async function searchFullTrackSources(
     }
   }
 
-  return { tracks, failures };
+  // Probe real audio sources before they reach the UI: a search result the
+  // player cannot open is worse than no result at all.
+  if (signal?.aborted) return { tracks, failures };
+  const probe = await filterPlayableResultsDetailed(tracks);
+  return { tracks: probe.tracks, failures, checked: { probed: probe.probed, dropped: probe.dropped } };
 }
 
 function fold(value: string): string {
