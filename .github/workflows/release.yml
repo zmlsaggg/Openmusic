@@ -9,12 +9,18 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (for example v0.1.7)"
+        description: "Release tag (for example v0.1.9)"
         required: true
-        default: "v0.1.7"
+        default: "v0.1.9"
+        type: string
+      android_run_id:
+        description: "Optional successful Mobile builds run ID. Leave empty to reuse the newest compatible main-branch APK."
+        required: false
+        default: ""
         type: string
 
 permissions:
+  actions: read
   contents: write
 
 concurrency:
@@ -22,67 +28,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  android-apk:
-    name: Build Android APK
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v6
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 22
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
-
-      - name: Install Android SDK components
-        run: |
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-
-      - name: Set Android NDK environment
-        run: |
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-
-      - name: Install Rust and Android targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
-
-      - name: Install frontend dependencies
-        run: npm install --no-audit --no-fund
-
-      - name: Initialize Android project
-        run: npm run mobile:android:init
-
-      - name: Build universal APK
-        run: npm run mobile:android:build
-
-      - name: Save Android APK for release
-        uses: actions/upload-artifact@v4
-        with:
-          name: OpenMusic-Android-APK
-          path: apps/web/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
-          retention-days: 1
-
-  windows-installer:
-    name: Build Windows installer and publish release
-    needs: android-apk
+  windows-release:
+    name: Build Windows EXE and publish release
     runs-on: windows-latest
     steps:
       - name: Check out source
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
@@ -104,19 +57,125 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $tag = "${{ inputs.tag_name || github.ref_name }}"
-          $tag = $tag -replace '^publish/', ''
-          $version = $tag -replace '^v', ''
+          $ref = "${{ inputs.tag_name || github.ref_name }}"
+          $ref = $ref -replace '^publish/', ''
+          $version = $ref -replace '^v', ''
           if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$') {
-            throw "Invalid release ref: $tag"
+            throw "Invalid release ref: $ref"
           }
           "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Set the actual Tauri application version
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $configPath = "apps/web/src-tauri/tauri.conf.json"
+          $config = Get-Content $configPath -Raw | ConvertFrom-Json
+          $config.version = $env:RELEASE_VERSION
+          $json = $config | ConvertTo-Json -Depth 100
+          [System.IO.File]::WriteAllText(
+            (Resolve-Path $configPath),
+            $json + [Environment]::NewLine,
+            [System.Text.UTF8Encoding]::new($false)
+          )
+          $verified = Get-Content $configPath -Raw | ConvertFrom-Json
+          if ($verified.version -ne $env:RELEASE_VERSION) {
+            throw "Tauri version mismatch: expected $env:RELEASE_VERSION, got $($verified.version)"
+          }
+          Write-Host "Tauri app version set to $($verified.version)"
+
+      - name: Locate a reusable Android APK artifact
+        id: apk-source
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED_RUN_ID: ${{ inputs.android_run_id }}
+        run: |
+          $repo = $env:GITHUB_REPOSITORY
+          $headers = @{
+            Authorization = "Bearer $env:GITHUB_TOKEN"
+            Accept = "application/vnd.github+json"
+            "X-GitHub-Api-Version" = "2022-11-28"
+          }
+
+          function Get-AndroidArtifact($runId) {
+            $uri = "https://api.github.com/repos/$repo/actions/runs/$runId/artifacts?per_page=100"
+            $response = Invoke-RestMethod -Uri $uri -Headers $headers
+            return $response.artifacts | Where-Object {
+              $_.name -eq "OpenMusic-Android-APK" -and -not $_.expired
+            } | Select-Object -First 1
+          }
+
+          function Test-CompatibleSourceRun($run) {
+            if (-not $run -or -not $run.head_sha -or $run.conclusion -ne "success") {
+              return $false
+            }
+
+            & git merge-base --is-ancestor $run.head_sha $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) {
+              return $false
+            }
+
+            # Reuse an APK only when the application source has not changed
+            # since that artifact was built. Workflow/docs-only commits are safe.
+            & git diff --quiet $run.head_sha $env:GITHUB_SHA -- apps/web packages package.json package-lock.json
+            if ($LASTEXITCODE -ne 0) {
+              return $false
+            }
+            return $true
+          }
+
+          $selectedRun = $null
+          $selectedArtifact = $null
+
+          if ($env:REQUESTED_RUN_ID) {
+            $runUri = "https://api.github.com/repos/$repo/actions/runs/$($env:REQUESTED_RUN_ID)"
+            $candidate = Invoke-RestMethod -Uri $runUri -Headers $headers
+            if (-not (Test-CompatibleSourceRun $candidate)) {
+              throw "Requested Mobile builds run $($env:REQUESTED_RUN_ID) is not a successful ancestor with identical app source."
+            }
+            $artifact = Get-AndroidArtifact $candidate.id
+            if (-not $artifact) {
+              throw "Mobile builds run $($candidate.id) has no unexpired OpenMusic-Android-APK artifact."
+            }
+            $selectedRun = $candidate
+            $selectedArtifact = $artifact
+          } else {
+            $runsUri = "https://api.github.com/repos/$repo/actions/workflows/mobile.yml/runs?branch=main&status=success&per_page=50"
+            $runs = Invoke-RestMethod -Uri $runsUri -Headers $headers
+            foreach ($candidate in ($runs.workflow_runs | Sort-Object created_at -Descending)) {
+              if (-not (Test-CompatibleSourceRun $candidate)) {
+                continue
+              }
+              $artifact = Get-AndroidArtifact $candidate.id
+              if ($artifact) {
+                $selectedRun = $candidate
+                $selectedArtifact = $artifact
+                break
+              }
+            }
+          }
+
+          if (-not $selectedRun -or -not $selectedArtifact) {
+            throw "No reusable APK found. Run Mobile builds once for the current app source, then start this release again. This workflow will not rebuild Android."
+          }
+
+          Write-Host "Reusing APK artifact $($selectedArtifact.id) from Mobile builds run $($selectedRun.id), commit $($selectedRun.head_sha)."
+          "run_id=$($selectedRun.id)" >> $env:GITHUB_OUTPUT
+
+      - name: Download the existing Android APK (no rebuild)
+        uses: actions/download-artifact@v4
+        with:
+          name: OpenMusic-Android-APK
+          run-id: ${{ steps.apk-source.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: release-assets
 
       - name: Build Windows installer and publish Release
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_CONFIG: ${{ format('{{"version":"{0}"}}', steps.version.outputs.version) }}
         with:
           projectPath: apps/web
           tagName: v${{ steps.version.outputs.version }}
@@ -124,14 +183,13 @@ jobs:
           releaseBody: |
             ## OpenMusic
 
-            Windows installer for Windows 10/11 (x64), plus a universal Android APK attached after the desktop release is published.
+            Windows installer for Windows 10/11 (x64), plus a universal Android APK reused from the matching successful Mobile builds workflow.
 
-            - Refined responsive interface, navigation, player and mobile touch controls.
-            - Subtle interface motion with reduced-motion accessibility support.
-            - Android universal APK for direct installation and testing.
-            - iOS packaging is intentionally deferred.
+            - Windows NSIS installer (.exe).
+            - Universal Android APK attached without rebuilding it in this workflow.
+            - Multi-source music discovery and playback.
 
-            Music playback remains subject to each provider's own availability, embedding rules and licensing.
+            Music playback remains subject to each provider's availability, embedding rules and licensing.
           releaseCommitish: ${{ github.sha }}
           releaseDraft: false
           prerelease: false
@@ -140,17 +198,23 @@ jobs:
           uploadUpdaterJson: false
           releaseAssetNamePattern: "OpenMusic-[version]-[platform]-[arch][setup].[ext]"
 
-      - name: Download Android APK
-        uses: actions/download-artifact@v4
+      - name: Save Windows installer as an Actions artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: OpenMusic-Android-APK
-          path: release-assets
+          name: OpenMusic-Windows-Installer
+          path: apps/web/src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 14
 
-      - name: Attach Android APK to GitHub Release
+      - name: Attach the reused APK to GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $apk = Get-ChildItem release-assets -Filter *.apk -Recurse | Select-Object -First 1
-          if (-not $apk) { throw "Android APK artifact was not found." }
-          gh release upload "v${{ steps.version.outputs.version }}" $apk.FullName --clobber
+          $apk = Get-ChildItem release-assets -Filter *.apk -File -Recurse | Select-Object -First 1
+          if (-not $apk) { throw "Downloaded Android APK artifact was not found." }
+
+          $assetName = "OpenMusic-${{ steps.version.outputs.version }}-android-universal.apk"
+          $releaseApk = Join-Path $env:RUNNER_TEMP $assetName
+          Copy-Item $apk.FullName $releaseApk -Force
+          gh release upload "v${{ steps.version.outputs.version }}" $releaseApk --clobber
