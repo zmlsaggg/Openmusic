@@ -1,15 +1,80 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { CatalogAggregatorService } from "./CatalogAggregatorService";
 import type { ImportedTrack } from "./types";
 import type { FullTrackResult } from "../providers";
 import { scoreTrackMatch } from "./trackMatching";
 
-const SEARCH_TIERS = [
-  // The sources explicitly requested by the project owner are checked first.
-  ["mp3party", "vipmuz-net", "vipmuzic", "muzsky"],
-  // Broader catalogs are fallback-only, not part of every normal search.
-  ["muzfrog", "muzbab", "mp3teka", "soundtivo", "audset"],
-  ["tunemir", "hitmo", "muzfine", "zzz-fm", "zunor"],
-] as const;
+export type CatalogSearchSource = {
+  id: string;
+  name: string;
+  host: string;
+  verified: boolean;
+  defaultEnabled: boolean;
+};
+
+export const CATALOG_SEARCH_SOURCES: CatalogSearchSource[] = [
+  { id: "mp3party", name: "MP3Party", host: "mp3party.net", verified: true, defaultEnabled: true },
+  { id: "vipmuz-net", name: "VipMuz", host: "vipmuz.net", verified: true, defaultEnabled: true },
+  { id: "vipmuzic", name: "VipMuzic", host: "vipmuzic.ru", verified: true, defaultEnabled: true },
+  { id: "muzsky", name: "MuzSky", host: "muzsky.net", verified: true, defaultEnabled: true },
+  { id: "muzfrog", name: "Muzfrog", host: "muzfrog.com", verified: false, defaultEnabled: true },
+  { id: "muzbab", name: "Muzbab", host: "muzbab.net", verified: false, defaultEnabled: true },
+  { id: "mp3teka", name: "MP3teka", host: "mp3teka.com", verified: false, defaultEnabled: true },
+  { id: "soundtivo", name: "Soundtivo", host: "soundtivo.com", verified: false, defaultEnabled: true },
+  { id: "audset", name: "Audset", host: "audset.ru", verified: false, defaultEnabled: true },
+  { id: "tunemir", name: "TuneMir", host: "tunemir.com", verified: false, defaultEnabled: true },
+  { id: "hitmo", name: "Hitmo", host: "hitmo.club", verified: false, defaultEnabled: true },
+  { id: "muzfine", name: "MuzFine", host: "muzfine.net", verified: false, defaultEnabled: true },
+  { id: "zzz-fm", name: "zzz.FM", host: "zzz.fm", verified: false, defaultEnabled: true },
+  { id: "zunor", name: "Zunor", host: "zunor.net", verified: false, defaultEnabled: true },
+  { id: "musify-club", name: "Musify", host: "musify.club", verified: true, defaultEnabled: true },
+  { id: "mp3uk", name: "MP3UK", host: "mp3uk.net", verified: true, defaultEnabled: true },
+  { id: "muzze", name: "Muzze", host: "muzze.net", verified: true, defaultEnabled: true },
+  { id: "mp3phoenix", name: "MP3Phoenix", host: "mp3phoenix.net", verified: true, defaultEnabled: true },
+  { id: "vol-az", name: "Vol.az", host: "vol.az", verified: true, defaultEnabled: true },
+  { id: "muzokey", name: "Muzokey", host: "muzokey.net", verified: true, defaultEnabled: true },
+  { id: "mp3-pm", name: "MP3.pm", host: "mp3.pm", verified: true, defaultEnabled: true },
+  { id: "muzub", name: "Muzub", host: "muzub.net", verified: true, defaultEnabled: true },
+
+  { id: "zvyki", name: "Zvyki", host: "zvyki.com", verified: false, defaultEnabled: false },
+  { id: "soundloud", name: "SoundLoud", host: "soundloud.net", verified: false, defaultEnabled: false },
+  { id: "muzpops", name: "MuzPops", host: "muzpops.net", verified: false, defaultEnabled: false },
+  { id: "muz-top", name: "MUZ-TOP", host: "muz-top.me", verified: false, defaultEnabled: false },
+  { id: "trekua", name: "TreKua", host: "trekua.com", verified: false, defaultEnabled: false },
+  { id: "muz-moscow", name: "MUZ.MOSCOW", host: "muz.moscow", verified: false, defaultEnabled: false },
+  { id: "minatrix", name: "Minatrix", host: "minatrix.fm", verified: false, defaultEnabled: false },
+  { id: "ezov", name: "EZOV", host: "ezov.net", verified: false, defaultEnabled: false },
+  { id: "muzreload", name: "MuzReload", host: "muzreload.com", verified: false, defaultEnabled: false },
+  { id: "rivrox", name: "Rivrox", host: "rivrox.com", verified: false, defaultEnabled: false },
+  { id: "mixfolder", name: "Mixfolder", host: "mixfolder.com", verified: false, defaultEnabled: false },
+  { id: "showbiza", name: "Showbiza", host: "showbiza.com", verified: false, defaultEnabled: false },
+  { id: "audiomack", name: "Audiomack", host: "audiomack.com", verified: false, defaultEnabled: false },
+  { id: "hearthis", name: "HearThis", host: "hearthis.at", verified: false, defaultEnabled: false },
+  { id: "mixcloud", name: "Mixcloud", host: "mixcloud.com", verified: false, defaultEnabled: false },
+  { id: "hasenchat", name: "HasenChat Music", host: "hasenchat.com", verified: false, defaultEnabled: false },
+  { id: "the-wave", name: "THE WAVE", host: "thewave-music.com", verified: false, defaultEnabled: false },
+  { id: "dogmazic", name: "Dogmazic", host: "dogmazic.net", verified: false, defaultEnabled: false },
+
+  { id: "izvuch", name: "i.Zvuch", host: "i.zvuch.com", verified: false, defaultEnabled: false },
+  { id: "muzmos", name: "Muzmos", host: "muzmos.org", verified: false, defaultEnabled: false },
+  { id: "muzofond-fm", name: "Muzofond", host: "muzofond.fm", verified: false, defaultEnabled: false },
+  { id: "vkmusic", name: "VKMusic", host: "vkmusic.me", verified: false, defaultEnabled: false },
+  { id: "mp3kino", name: "MP3Kino", host: "mp3kino.net", verified: false, defaultEnabled: false },
+  { id: "mp3ru", name: "MP3.ru", host: "mp3.ru", verified: false, defaultEnabled: false },
+  { id: "vip-music", name: "Vip-music", host: "vip-music.net", verified: false, defaultEnabled: false },
+  { id: "top-hit-ua", name: "Top-hit.org.ua", host: "top-hit.org.ua", verified: false, defaultEnabled: false },
+  { id: "allmp3", name: "Allmp3", host: "allmp3.in", verified: false, defaultEnabled: false },
+  { id: "mp3mag", name: "MP3mag", host: "mp3mag.net", verified: false, defaultEnabled: false },
+  { id: "free-music-ws", name: "Free-music.ws", host: "free-music.ws", verified: false, defaultEnabled: false },
+  { id: "mp3park", name: "MP3Park", host: "mp3park.net", verified: false, defaultEnabled: false },
+  { id: "music-fc", name: "Music-fc", host: "music-fc.ru", verified: false, defaultEnabled: false },
+  { id: "lyrics-pesni", name: "Lyrics-pesni (artist subdomains)", host: "lyrics-pesni.com", verified: false, defaultEnabled: false },
+  { id: "drivemusic", name: "DriveMusic", host: "drivemusic.club", verified: false, defaultEnabled: false },
+];
+
+export const DEFAULT_ENABLED_CATALOG_SOURCE_IDS = CATALOG_SEARCH_SOURCES
+  .filter((source) => source.defaultEnabled)
+  .map((source) => source.id);
 
 export type CatalogNetworkSearchResult = {
   tracks: FullTrackResult[];
@@ -22,35 +87,52 @@ type ParsedSourceResult = {
   skipped: boolean;
 };
 
+type CatalogPayload = {
+  sourceId?: string;
+  pageUrl?: string;
+  html?: string;
+  error?: string;
+};
+
 async function searchOneCatalog(
   sourceId: string,
   query: string,
   aggregator: CatalogAggregatorService,
   signal?: AbortSignal,
 ): Promise<ParsedSourceResult> {
-  const url = new URL("/api/catalog-search", window.location.origin);
-  url.searchParams.set("source", sourceId);
-  url.searchParams.set("q", query);
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
-  const response = await fetch(url, {
-    method: "GET",
-    signal,
-    credentials: "same-origin",
-    // The endpoint returns private, short-lived responses. Let the browser reuse
-    // the same query during quick back-and-forth navigation instead of forcing no-store.
-    cache: "default",
-    headers: { Accept: "application/json" },
-  });
+  let payload: CatalogPayload;
+  if (isTauri()) {
+    payload = await invoke<CatalogPayload>("search_catalog", { sourceId, query });
+  } else {
+    const url = new URL("/api/catalog-search", window.location.origin);
+    url.searchParams.set("source", sourceId);
+    url.searchParams.set("q", query);
 
-  if (response.status === 404) return { sourceId, tracks: [], skipped: true };
-  const payload = await response.json() as {
-    sourceId?: string;
-    pageUrl?: string;
-    html?: string;
-    error?: string;
-  };
-  if (!response.ok || !payload.html || !payload.pageUrl) {
-    throw new Error(sourceId + ": " + (payload.error || "не удалось выполнить поиск"));
+    const response = await fetch(url, {
+      method: "GET",
+      signal,
+      credentials: "same-origin",
+      cache: "default",
+      headers: { Accept: "application/json" },
+    });
+
+    if (response.status === 404) return { sourceId, tracks: [], skipped: true };
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.toLowerCase().includes("application/json")) {
+      const body = (await response.text()).slice(0, 100).trim();
+      throw new Error(body.startsWith("<") || /<!doctype|<html/i.test(body)
+        ? "Каталожный API не развернут на этом адресе."
+        : "Каталожный API вернул неожиданный формат ответа.");
+    }
+    payload = await response.json() as CatalogPayload;
+    if (!response.ok) throw new Error(payload.error || "Каталожный источник недоступен.");
+  }
+
+  if (!payload.html || !payload.pageUrl) {
+    if (payload.error) throw new Error(payload.error);
+    return { sourceId, tracks: [], skipped: true };
   }
 
   const collection = await aggregator.importFrom(sourceId, {
@@ -64,8 +146,8 @@ async function searchOneCatalog(
 }
 
 function toFullTrack(track: ImportedTrack, sourceId: string): FullTrackResult | null {
-  const source = track.sources.find((item) => item.platform === "mp3-archive");
-  if (!source) return null;
+  const source = track.sources.find((item) => item.platform === "mp3-archive" && item.url);
+  if (!source || !/^https?:\/\//i.test(source.url)) return null;
 
   return {
     id: track.id + ":" + sourceId,
@@ -84,67 +166,84 @@ function toFullTrack(track: ImportedTrack, sourceId: string): FullTrackResult | 
   };
 }
 
+async function settleWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<ParsedSourceResult>,
+  signal?: AbortSignal,
+): Promise<Array<PromiseSettledResult<ParsedSourceResult>>> {
+  const results: Array<PromiseSettledResult<ParsedSourceResult>> = new Array(items.length);
+  let cursor = 0;
+  const count = Math.min(Math.max(1, concurrency), items.length);
+
+  await Promise.all(Array.from({ length: count }, async () => {
+    while (!signal?.aborted) {
+      const index = cursor++;
+      if (index >= items.length) return;
+      try {
+        results[index] = { status: "fulfilled", value: await worker(items[index]) };
+      } catch (reason) {
+        results[index] = { status: "rejected", reason };
+      }
+    }
+  }));
+
+  return results;
+}
+
 export async function searchCatalogNetwork(
   query: string,
   aggregator: CatalogAggregatorService,
   signal?: AbortSignal,
+  enabledSourceIds: string[] = DEFAULT_ENABLED_CATALOG_SOURCE_IDS,
 ): Promise<CatalogNetworkSearchResult> {
   const normalized = query.trim();
   if (normalized.length < 2 || signal?.aborted) return { tracks: [], failures: [] };
 
+  const enabled = new Set(enabledSourceIds);
+  const sources = CATALOG_SEARCH_SOURCES.filter((source) => enabled.has(source.id));
+  if (!sources.length) return { tracks: [], failures: [] };
+
+  const settled = await settleWithConcurrency(
+    sources,
+    10,
+    (source) => searchOneCatalog(source.id, normalized, aggregator, signal),
+    signal,
+  );
+
   const ranked = new Map<string, { track: FullTrackResult; score: number }>();
-  const failures: CatalogNetworkSearchResult["failures"] = [];
-  let endpointMissing = false;
+  let failedCount = 0;
 
-  for (const tier of SEARCH_TIERS) {
-    if (signal?.aborted) break;
+  settled.forEach((result) => {
+    if (!result) return;
+    if (result.status === "rejected") {
+      failedCount += 1;
+      return;
+    }
 
-    const settled = await Promise.allSettled(
-      tier.map((sourceId) => searchOneCatalog(sourceId, normalized, aggregator, signal)),
-    );
+    for (const imported of result.value.tracks.slice(0, 16)) {
+      const track = toFullTrack(imported, result.value.sourceId);
+      if (!track) continue;
+      const score = scoreTrackMatch(normalized, track);
+      if (score < 0.52) continue;
 
-    settled.forEach((result, index) => {
-      const sourceId = tier[index];
-      if (result.status === "rejected") {
-        if (!signal?.aborted) {
-          failures.push({
-            providerId: "catalog-site",
-            message: result.reason instanceof Error
-              ? result.reason.message
-              : sourceId + ": ошибка поиска",
-          });
-        }
-        return;
-      }
-
-      endpointMissing ||= result.value.skipped;
-      for (const imported of result.value.tracks.slice(0, 12)) {
-        const track = toFullTrack(imported, sourceId);
-        if (!track) continue;
-        const score = scoreTrackMatch(normalized, track);
-        // Keep plausible results visible for manual choice, but auto-play uses
-        // the stricter shared 0.84 confidence threshold.
-        if (score < 0.58) continue;
-        const key = track.title.toLocaleLowerCase() + "::" + track.artist.toLocaleLowerCase();
-        const previous = ranked.get(key);
-        if (!previous || score > previous.score) ranked.set(key, { track, score });
-      }
-    });
-
-    // A confident match from the preferred tier is enough. Do not interrogate
-    // every remaining catalog after a good result has already been found.
-    if ([...ranked.values()].some((item) => item.score >= 0.84)) break;
-  }
+      const key = track.artist.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim() +
+        "::" + track.title.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim();
+      const previous = ranked.get(key);
+      if (!previous || score > previous.score) ranked.set(key, { track, score });
+    }
+  });
 
   const tracks = [...ranked.values()]
     .sort((first, second) => second.score - first.score)
-    .slice(0, 24)
+    .slice(0, 36)
     .map((item) => item.track);
 
-  if (endpointMissing && !tracks.length && !failures.length) {
+  const failures: CatalogNetworkSearchResult["failures"] = [];
+  if (!signal?.aborted && failedCount === sources.length && !tracks.length) {
     failures.push({
       providerId: "catalog-site",
-      message: "Каталожный API не установлен в текущем хостинге; доступен импорт публичной страницы или HTML.",
+      message: "Каталоги временно не ответили. Проверь подключение источников в настройках.",
     });
   }
 
