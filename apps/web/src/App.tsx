@@ -653,21 +653,6 @@ export default function App() {
     );
   }, [query]);
 
-  const pageTitle = currentPlaylist?.name ?? ({
-    discover: "Главная",
-    wave: "Моя волна",
-    charts: "Фан-чарт",
-    search: "Поиск",
-    library: "Моя музыка",
-    liked: "Мне нравится",
-    history: "История",
-    playlists: "Плейлисты",
-    playlist: "Плейлист",
-    settings: "Профиль и источники",
-    imports: "Перенос музыки",
-    artist: selectedArtistName,
-  }[page]);
-
   function recordProviderStartup(providerId: string, elapsedMs: number) {
     if (providerId === "audius") return;
     setProviderStartupMs((current) => {
@@ -1356,7 +1341,6 @@ export default function App() {
 
       <main className="main">
         <header className="topbar">
-          <div className="topbar-label">{pageTitle}</div>
           <label className="global-search">
             <Search size={17} />
             <input
@@ -1380,7 +1364,6 @@ export default function App() {
             <>
               <section className="hero-banner">
                 <div className="hero-copy">
-                  <span className="hero-kicker"><span /> OPENMUSIC SELECTS</span>
                   <h1>Музыка<br /><em>в твоём ритме.</em></h1>
                   <p>Подборки, новые версии и треки, которые могут тебе понравиться.</p>
                   <div className="hero-actions">
@@ -1393,9 +1376,7 @@ export default function App() {
                   <div className="hero-orbit hero-orbit-a" />
                   <div className="hero-orbit hero-orbit-b" />
                   <div className="hero-disc"><AudioLines size={39} /></div>
-                  <div className="hero-sticker">SIDE A<br />NIGHT DRIVE</div>
                 </div>
-                <div className="hero-index">01 <span>/</span> 04</div>
               </section>
 
               {chartSnapshot.entries[0] && (
@@ -1467,7 +1448,6 @@ export default function App() {
             <>
               <div className="wave-intro">
                 <div>
-                  <div className="wave-kicker"><Waves size={16} /> OPENMUSIC RADIO</div>
                   <h1>Моя волна</h1>
                   <p>{tasteTags.length ? "Подстраиваем подборку под твои лайки и историю." : "Выбирай треки — волна постепенно поймёт твой вкус."}</p>
                 </div>
@@ -1592,7 +1572,7 @@ export default function App() {
               {!query && <div className="search-hints"><span>Примеры:</span>{["Платина Король", "MORGENSHTERN Cadillac", "trip-hop", "darkwave"].map((tag) => <button key={tag} onClick={() => setQuery(tag)}>{tag}</button>)}</div>}
 
               <section className="home-section search-local-section">
-                <SectionHeading title="Демо-подборка" action="Нажми на трек — найдём полную версию" />
+                <SectionHeading title="Каталог" action="Выбери трек — найдём полную версию" />
                 {renderTrackRows(filteredTracks)}
               </section>
 
@@ -2188,9 +2168,7 @@ export default function App() {
           { label: "Чарт", page: "charts" as Page, href: "#/charts", icon: Trophy },
           { label: "Поиск", page: "search" as Page, href: "#/search", icon: Search },
           { label: "Музыка", page: "library" as Page, href: "#/library", icon: Library },
-          { label: "Любимое", page: "liked" as Page, href: "#/liked", icon: Heart },
           { label: "Перенос", page: "imports" as Page, href: "#/imports", icon: ListMusic },
-          { label: "Профиль", page: "settings" as Page, href: "#/settings", icon: Settings },
         ].map((item) => (
           <NavigationLink key={item.page} href={item.href} label={item.label} icon={item.icon} active={activePage === item.page} />
         ))}

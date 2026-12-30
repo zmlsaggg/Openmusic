@@ -107,18 +107,22 @@ npm run typecheck
 npm run build
 ~~~
 
-Windows desktop build:
+Desktop build:
 
 ~~~bash
 npm run desktop:build
 ~~~
+
+## Mobile builds
+
+OpenMusic has a Tauri 2 Android build command and a GitHub Actions workflow that uploads a universal APK. iOS packaging is paused for now; see [Android build instructions](docs/mobile-builds.md).
 
 ## Project docs
 
 - [Catalog aggregator implementation plan](docs/catalog-aggregator-plan.md)
 - [Architecture](docs/architecture.md)
 - [Provider and content policy](docs/provider-policy.md)
-
+- [Mobile builds](docs/mobile-builds.md)
 
 ## Windows release
 

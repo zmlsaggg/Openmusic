@@ -1,4 +1,4 @@
-name: Windows Release
+name: OpenMusic Release
 
 on:
   push:
@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (for example v0.1.6)"
+        description: "Release tag (for example v0.1.7)"
         required: true
-        default: "v0.1.6"
+        default: "v0.1.7"
         type: string
 
 permissions:
@@ -22,7 +22,63 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  android-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+
+      - name: Set Android NDK environment
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install Rust and Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Initialize Android project
+        run: npm run mobile:android:init
+
+      - name: Build universal APK
+        run: npm run mobile:android:build
+
+      - name: Save Android APK for release
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenMusic-Android-APK
+          path: apps/web/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
   windows-installer:
+    name: Build Windows installer and publish release
+    needs: android-apk
     runs-on: windows-latest
     steps:
       - name: Check out source
@@ -66,11 +122,16 @@ jobs:
           tagName: v${{ steps.version.outputs.version }}
           releaseName: OpenMusic v${{ steps.version.outputs.version }}
           releaseBody: |
-            ## OpenMusic Windows installer
+            ## OpenMusic
 
-            Download the NSIS setup executable to install OpenMusic on Windows 10/11 (x64).
+            Windows installer for Windows 10/11 (x64), plus a universal Android APK attached after the desktop release is published.
 
-            This version adds free playlist metadata import from Spotify account exports, public Yandex Music playlists, SoundCloud oEmbed/Widget and YouTube playlists; a TypeScript CatalogAggregatorService; source health validation; duplicate aggregation; popularity ranking and artist profiles. The paid SoundCloud Developer API is not used, Spotify Premium API access is not required, and OpenMusic never downloads or mirrors music from those services.
+            - Refined responsive interface, navigation, player and mobile touch controls.
+            - Subtle interface motion with reduced-motion accessibility support.
+            - Android universal APK for direct installation and testing.
+            - iOS packaging is intentionally deferred.
+
+            Music playback remains subject to each provider's own availability, embedding rules and licensing.
           releaseCommitish: ${{ github.sha }}
           releaseDraft: false
           prerelease: false
@@ -78,3 +139,18 @@ jobs:
           args: "--bundles nsis"
           uploadUpdaterJson: false
           releaseAssetNamePattern: "OpenMusic-[version]-[platform]-[arch][setup].[ext]"
+
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: OpenMusic-Android-APK
+          path: release-assets
+
+      - name: Attach Android APK to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $apk = Get-ChildItem release-assets -Filter *.apk -Recurse | Select-Object -First 1
+          if (-not $apk) { throw "Android APK artifact was not found." }
+          gh release upload "v${{ steps.version.outputs.version }}" $apk.FullName --clobber
