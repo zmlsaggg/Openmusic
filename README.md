@@ -53,9 +53,22 @@ OpenMusic also registers 32 MP3/community catalogue candidates. The four user-pr
 
 The dedicated **Чарт** tab ranks tracks by unique monthly views + five points per unique monthly like. The period rolls over monthly in UTC. The current leader is featured on the home page with profanity censored in the displayed title/artist. The client provides a device-local preview; a shared cross-user chart requires the Cloudflare D1 migration and a Pages binding named `DB`. An anonymous localStorage viewer ID is a lightweight deduplication mechanism, not strong anti-fraud identity. See [fan chart setup](docs/fan-chart.md).
 
-## Personalized Wave
+## Personalized Wave & Radio
 
-The Wave now weighs likes, playlists, recency, artist affinity and dislikes, adds controlled exploration, rotates a daily deterministic discovery seed and limits repeated artists/tags for more varied sessions.
+The Wave is a hybrid recommender (`apps/web/src/recommendations.ts`), not a shuffled list:
+
+- **Behavioral profile** — likes, playlist additions, completions, plays, skips and dislikes are folded into a 24-day half-life weighted profile, so recent taste dominates without discarding history.
+- **Content space** — every track is projected into an IDF-weighted feature space built from tags, moods, genres, artist, album, era, tempo and title tokens. IDF keeps generic tags such as `electronic` from swamping specific ones, and metadata-free imported libraries still get artist/album/title signal.
+- **kNN neighbours** — similarity to the listener's strongest positive tracks captures narrow taste clusters that a single centroid would flatten.
+- **Co-occurrence** — playlist and session co-occurrence adds material that travelled with the tracks you actually keep.
+- **Radio transitions** — the **Радио** mode walks the similarity graph from the current seed, re-seeding each step so consecutive tracks stay coherent.
+- **MMR re-ranking** — diversity, artist spacing and controlled exploration stop the queue from becoming one artist on repeat.
+
+Every row carries a human-readable reason (`похоже на …`, `рядом в плейлисте …`, `новое для тебя`) derived from the features that actually drove its score. The pool combines the built-in catalogue with live, keyless Audius trending tracks (`apps/web/src/liveCatalog.ts`), which ship real artwork and playable full streams, so the queue is not limited to hardcoded demo entries.
+
+## Cover artwork
+
+Tracks no longer render two-letter placeholders. `apps/web/src/artwork.ts` resolves real per-track covers from the keyless **iTunes Search API** (CORS-enabled, no key or signup, cover files on Apple's `mzstatic` CDN), upscaling the `100x100bb` path segment to `600x600bb` for crisp tiles. Results are cached in `localStorage` for 90 days, lookups are throttled to 3 concurrent requests, and title/artist similarity scoring penalises remixes and covers so the right sleeve is chosen. When the browser cannot reach Apple directly, the same-origin `/api/artwork` Pages Function (`functions/api/artwork.ts`, mirrored by a Vite dev middleware) performs the lookup server-side.
 
 ## Catalog aggregation
 
