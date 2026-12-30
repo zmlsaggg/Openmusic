@@ -1448,7 +1448,6 @@ export default function App() {
             <>
               <div className="wave-intro">
                 <div>
-                  <div className="wave-kicker"><Waves size={16} /> OPENMUSIC RADIO</div>
                   <h1>Моя волна</h1>
                   <p>{tasteTags.length ? "Подстраиваем подборку под твои лайки и историю." : "Выбирай треки — волна постепенно поймёт твой вкус."}</p>
                 </div>
