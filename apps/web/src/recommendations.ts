@@ -4,6 +4,8 @@ export type RecommendationCandidate = {
   tags: string[];
   moods: string[];
   popularity: number;
+  album?: string;
+  localPlays?: number;
 };
 
 export type RecommendationSignals = {
@@ -11,6 +13,7 @@ export type RecommendationSignals = {
   recentIds: string[];
   dislikedIds: string[];
   playlistIds?: string[];
+  playCounts?: Record<string, number>;
 };
 
 export type RecommendationOptions = {
@@ -152,6 +155,7 @@ export function recommendTracks<T extends RecommendationCandidate>(
   const playlist = new Set(signals.playlistIds ?? []);
   const affinity = new Map<string, number>();
   const artistAffinity = new Map<string, number>();
+  const albumAffinity = new Map<string, number>();
   const artistAvoidance = new Map<string, number>();
 
   for (const id of signals.likedIds) {
@@ -160,6 +164,8 @@ export function recommendTracks<T extends RecommendationCandidate>(
     addAffinity(affinity, [...track.tags, ...track.moods], SIGNAL_WEIGHT.liked);
     const artist = normalize(track.artist);
     artistAffinity.set(artist, (artistAffinity.get(artist) ?? 0) + SIGNAL_WEIGHT.liked);
+    const album = normalize(track.album ?? "");
+    if (album) albumAffinity.set(album, (albumAffinity.get(album) ?? 0) + SIGNAL_WEIGHT.liked);
   }
   for (const id of signals.playlistIds ?? []) {
     const track = byId.get(id);
@@ -167,6 +173,8 @@ export function recommendTracks<T extends RecommendationCandidate>(
     addAffinity(affinity, [...track.tags, ...track.moods], SIGNAL_WEIGHT.playlist);
     const artist = normalize(track.artist);
     artistAffinity.set(artist, (artistAffinity.get(artist) ?? 0) + SIGNAL_WEIGHT.playlist);
+    const album = normalize(track.album ?? "");
+    if (album) albumAffinity.set(album, (albumAffinity.get(album) ?? 0) + SIGNAL_WEIGHT.playlist);
   }
   signals.recentIds.slice(0, 24).forEach((id, index) => {
     const track = byId.get(id);
@@ -175,7 +183,20 @@ export function recommendTracks<T extends RecommendationCandidate>(
     addAffinity(affinity, [...track.tags, ...track.moods], weight);
     const artist = normalize(track.artist);
     artistAffinity.set(artist, (artistAffinity.get(artist) ?? 0) + weight * 0.4);
+    const album = normalize(track.album ?? "");
+    if (album) albumAffinity.set(album, (albumAffinity.get(album) ?? 0) + weight * 0.55);
   });
+
+  for (const [id, count] of Object.entries(signals.playCounts ?? {})) {
+    const track = byId.get(id);
+    if (!track || !Number.isFinite(count) || count <= 0) continue;
+    const weight = Math.min(7, Math.log2(count + 1) * 1.15);
+    const artist = normalize(track.artist);
+    artistAffinity.set(artist, (artistAffinity.get(artist) ?? 0) + weight);
+    const album = normalize(track.album ?? "");
+    if (album) albumAffinity.set(album, (albumAffinity.get(album) ?? 0) + weight * 0.65);
+  }
+
   for (const id of signals.dislikedIds) {
     const track = byId.get(id);
     if (!track) continue;
@@ -184,7 +205,8 @@ export function recommendTracks<T extends RecommendationCandidate>(
     artistAvoidance.set(artist, (artistAvoidance.get(artist) ?? 0) + 1);
   }
 
-  const hasTasteProfile = liked.size + recent.size + playlist.size > 0;
+  const hasTasteProfile = liked.size + recent.size + playlist.size > 0 ||
+    Object.values(signals.playCounts ?? {}).some((count) => count > 0);
   const daySeed = dailySeed();
   const moodCandidates = catalogue.filter((track) =>
     !liked.has(track.id) && !disliked.has(track.id) && (!mood || track.moods.includes(mood)),
@@ -204,6 +226,8 @@ export function recommendTracks<T extends RecommendationCandidate>(
     );
     const artist = normalize(track.artist);
     const artistScore = Math.min(12, artistAffinity.get(artist) ?? 0);
+    const albumScore = Math.min(6, albumAffinity.get(normalize(track.album ?? "")) ?? 0);
+    const localPlayBoost = Math.min(2.5, Math.log2((track.localPlays ?? 0) + 1) * 0.5);
     const avoidance = artistAvoidance.get(artist) ?? 0;
     const recentIndex = recent.get(track.id);
     const recencyPenalty = recentIndex === undefined
@@ -217,8 +241,10 @@ export function recommendTracks<T extends RecommendationCandidate>(
 
     const score =
       affinityScore * 1.2 +
-      artistScore * 0.32 +
+      artistScore * 0.42 +
+      albumScore * 0.38 +
       popularityScore +
+      localPlayBoost +
       novelty * 0.95 +
       explorationBoost -
       avoidance * 3.2 -
