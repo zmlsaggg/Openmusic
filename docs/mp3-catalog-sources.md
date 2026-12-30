@@ -1,38 +1,78 @@
 # Music catalog network
 
-OpenMusic registers 32 independent catalogue candidates. The registry is in `apps/web/src/catalog/sources/Mp3CatalogSiteSource.ts`.
+OpenMusic currently registers 55 public catalogue candidates. The registry used by search is apps/web/src/catalog/CatalogNetworkSearch.ts; the HTML import adapters are in apps/web/src/catalog/sources/Mp3CatalogSiteSource.ts.
 
-## Registered sources
+## Sources
 
-**User-provided:** MP3Party (`mp3party.net`), VipMuz.net (`vipmuz.net`), VipMuzic (`vipmuzic.ru`), MuzSky (`muzsky.net`).
+### Default search set
 
-**Priority search batch:** Muzfrog (`one.muzfrog.com`), Muzbab (`one.muzbab.net`), MP3teka (`mp3teka.com`), Soundtivo (`soundtivo.com`), Audset (`audset.ru`), TuneMir (`tunemir.com`), Hitmo (`hitmo.club`), MuzFine (`muzfine.net`), ZZZ.fm (`zzz.fm`), Zunor (`zunor.net`).
+The default set retains the earlier 14 catalogue integrations and adds eight public pages that were checked during this update:
 
-**Additional candidates:** Zvyki (`zvyki.com`), SoundLoud (`soundloud.net`), MuzPops (`muzpops.net`), MUZ-TOP (`muz-top.me`), TreKua (`trekua.com`), MUZ.MOSCOW (`muz.moscow`), Minatrix (`minatrix.fm`), EZOV (`ezov.net`), MuzReload (`muzreload.com`).
+- MP3Party — mp3party.net
+- VipMuz — vipmuz.net
+- VipMuzic — vipmuzic.ru
+- MuzSky — muzsky.net
+- Muzfrog — muzfrog.com
+- Muzbab — muzbab.net
+- MP3teka — mp3teka.com
+- Soundtivo — soundtivo.com
+- Audset — audset.ru
+- TuneMir — tunemir.com
+- Hitmo — hitmo.club
+- MuzFine — muzfine.net
+- ZZZ.fm — zzz.fm
+- Zunor — zunor.net
+- Musify — musify.club
+- MP3UK — mp3uk.net
+- Muzze — muzze.net
+- MP3Phoenix — mp3phoenix.net
+- Vol.az — vol.az
+- Muzokey — muzokey.net
+- MP3.pm — mp3.pm
+- Muzub — muzub.net
 
-**Independent, creator and DJ libraries:** Rivrox (`rivrox.com`), Mixfolder (`mixfolder.com`), Showbiza (`showbiza.com`), Audiomack (`audiomack.com`), HearThis (`hearthis.at`), Mixcloud (`mixcloud.com`), HasenChat Music (`hasenchat.com`), THE WAVE (`thewave-music.com`), Dogmazic (`dogmazic.net`).
+A public homepage being reachable is not the same as a compatible search form or a playable embedded track. Each result is still parsed and checked independently; anti-bot responses, unavailable forms, regional restrictions and iframe rules can make an individual source unusable.
 
-Registry membership means OpenMusic can recognize/import that site's HTML snapshot and resolve original track links. It does not assert that all sites have a stable API, allow automation, permit embedding or expose the same catalogue in every country.
+### Optional candidates
 
-## Automatic search
+These additional sites are listed in Settings and are initially off until enabled by the user:
 
-Automatic search uses a Cloudflare Pages Function at `/api/catalog-search` and runs in tiers: it checks the four user-provided sites first, then the ten broader priority sites only when the first tier has no high-confidence result. Each site preflight fetches its public homepage and `robots.txt` concurrently; successful preflight data is cached briefly, and individual network steps have strict timeouts. The endpoint discovers a same-origin HTML search form and submits the query. It skips sources that disallow crawling, fail the robots check, return an anti-bot/HTTP error, have no discoverable search form, or redirect away from their own host. No cookies, login, proxy rotation, CAPTCHA solving or anti-bot bypass is used.
+- Zvyki (zvyki.com), SoundLoud (soundloud.net), MuzPops (muzpops.net), MUZ-TOP (muz-top.me), TreKua (trekua.com), MUZ.MOSCOW (muz.moscow), Minatrix (minatrix.fm), EZOV (ezov.net), MuzReload (muzreload.com).
+- Rivrox (rivrox.com), Mixfolder (mixfolder.com), Showbiza (showbiza.com), Audiomack (audiomack.com), HearThis (hearthis.at), Mixcloud (mixcloud.com), HasenChat Music (hasenchat.com), THE WAVE (thewave-music.com), Dogmazic (dogmazic.net).
+- i.Zvuch (i.zvuch.com), Muzmos (muzmos.org), Muzofond (muzofond.fm), VKMusic (vkmusic.me), MP3Kino (mp3kino.net), MP3.ru (mp3.ru), Vip-music (vip-music.net), Top-hit.org.ua (top-hit.org.ua), Allmp3 (allmp3.in), MP3mag (mp3mag.net), Free-music.ws (free-music.ws), MP3Park (mp3park.net), Music-fc (music-fc.ru), Lyrics-pesni (lyrics-pesni.com, including artist subdomains), DriveMusic (drivemusic.club).
 
-The client parses the returned HTML using each site's adapter, deduplicates by artist/title and creates a result that plays through the **original track page inside OpenMusic**. The source site must permit iframe embedding and may require its own Play button. If it blocks iframe embedding or requires a separate login, OpenMusic cannot force playback. This is a page-player fallback, not a direct MP3 stream.
+The optional list is a set of candidates, not a claim that every hostname is live or provides public automated search. Enable candidates in Settings → Источники поиска; sites that lack a public search form are skipped or return a single per-source failure to the search aggregator.
 
-The remaining registered candidates are ready for local HTML import and adapter-specific search work; they are not all part of the automatic server-side query batch yet. Site markup, search forms, robots rules, geoblocks and terms change over time, so the search endpoint reports per-source failures rather than pretending all providers work.
+## Search transport
+
+- Tauri builds call the native Rust command in apps/web/src-tauri/src/catalog.rs. This avoids the broken assumption that a Pages Function exists at the packaged app's tauri.localhost origin.
+- Web builds call the same-origin /api/catalog-search Cloudflare Pages Function.
+- Both transports only query allowlisted hosts. They check the public homepage and robots.txt, discover a public GET/POST search form, restrict redirects to the same site, cap HTML size and use request timeouts. They do not send login cookies, rotate proxies, solve CAPTCHAs or bypass bot controls.
+- Enabled sources are queried with a ten-request concurrency limit. The search does not stop after the first exact match from another provider.
+
+## Result parsing and playback
+
+The returned HTML is passed through the same Mp3CatalogSiteSource parser used for imports. It reads visible track/song cards, selected data attributes, Schema.org/JSON-LD and OpenGraph metadata, then deduplicates by Artist + Title.
+
+Catalogue results open the original track page/player inside OpenMusic. This is not a direct MP3 stream. The original site must allow embedding and may require a Play click, login or region access. A page that loads successfully is not proof that its audio player will work.
 
 ## HTML import
 
-1. Open a public catalogue/search/category page.
+For sources not enabled for automatic search, or pages without a discoverable public search form:
+
+1. Open a public catalogue, artist or track page.
 2. Save the page as complete HTML.
 3. In OpenMusic → Перенос музыки, choose HTML import and upload the file.
-4. Add the original page URL so relative links and artwork resolve.
+4. Add the source page URL so relative links and artwork can resolve.
 
-The adapters parse common track/song cards, data attributes, Schema.org JSON-LD and OpenGraph metadata. Duplicate entries are merged by normalized artist + title. When browser-side URL fetching is blocked by CORS, the HTML-file workflow remains available.
+The artist-page subdomain format used by Lyrics-pesni is registered as an import candidate; it is not assumed to be a universal search endpoint.
 
-## Playback and rights
+## Rights and safety
 
-OpenMusic never treats a title/card as a confirmed audio stream. Results are distinguished as either direct licensed audio (for example, Free To Use), official provider embeds (SoundCloud/YouTube), or an original catalogue page whose player must be allowed to embed. A successful iframe load is not proof of an ad-free stream: source sites may display their own ads.
+OpenMusic does not extract hidden MP3 URLs from arbitrary catalogues, bypass download restrictions, mirror copyrighted files or treat a card's download link as a licence. Direct audio streams are enabled only when the source provides an explicit compatible Creative Commons/Public Domain licence, or where the content comes from a provider's documented API under its terms.
 
-No hidden media URLs are extracted, download restrictions bypassed, DRM circumvented or copyrighted MP3 files mirrored. Non-commercial use alone does not grant audio rights. For every external site, actual playback depends on its terms, embed policy, region and current availability.
+## Other open audio sources
+
+- Openverse search is filtered to CC0, CC-BY, CC-BY-SA and Public Domain Mark. The UI retains creator/landing metadata and shows the licence attribution.
+- ccMixter uses its public Query API RSS format with the Attribution (lic=by) filter. Playback remains on the original ccMixter page.
+- Dogmazic can also be connected as a user-owned Subsonic-compatible server where the listener has access; it is not silently treated as a direct, unrestricted MP3 endpoint.

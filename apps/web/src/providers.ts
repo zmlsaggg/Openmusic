@@ -1,3 +1,4 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { scoreTrackMatch } from "./catalog/trackMatching";
 
 export type MusicSourceId =
@@ -9,6 +10,7 @@ export type MusicSourceId =
   | "opensubsonic"
   | "custom-url"
   | "catalog-site"
+  | "openverse"
 ;
 
 export type FullTrackResult = {
@@ -75,6 +77,20 @@ type JamendoTrack = {
   audio?: string;
   license_ccurl?: string;
   musicinfo?: { tags?: { genres?: string[]; vartags?: string[] } };
+};
+
+type OpenverseAudio = {
+  id?: string;
+  title?: string;
+  creator?: string;
+  url?: string;
+  foreign_landing_url?: string;
+  license?: string;
+  license_version?: string;
+  license_url?: string;
+  duration?: number;
+  thumbnail?: string;
+  tags?: Array<{ name?: string }>;
 };
 
 
@@ -470,6 +486,117 @@ async function searchJamendo(query: string, signal?: AbortSignal): Promise<FullT
 }
 
 
+const OPENVERSE_LICENSES = new Set(["cc0", "by", "by-sa", "pdm"]);
+
+function normalizeOpenverseTrack(track: OpenverseAudio): FullTrackResult | null {
+  const id = String(track.id ?? "").trim();
+  const title = track.title?.trim() ?? "";
+  const artist = track.creator?.trim() ?? "";
+  const streamUrl = safeHttpUrl(track.url);
+  const sourceUrl = safeHttpUrl(track.foreign_landing_url);
+  const license = track.license?.trim().toLowerCase() ?? "";
+  const licenseUrl = safeHttpUrl(track.license_url);
+
+  if (!id || !title || !artist || !streamUrl || !sourceUrl || !licenseUrl || !OPENVERSE_LICENSES.has(license)) {
+    return null;
+  }
+
+  return {
+    id,
+    providerId: "openverse",
+    providerName: "Openverse · Creative Commons",
+    title,
+    artist,
+    durationMs: Math.max(0, Number(track.duration ?? 0)) * 1000,
+    artworkUrl: safeHttpUrl(track.thumbnail),
+    sourceUrl,
+    streamUrl,
+    playbackKind: "audio",
+    licenseUrl,
+    licenseName: license.toUpperCase() + (track.license_version ? " " + track.license_version : ""),
+    tags: uniqueStrings((track.tags ?? []).map((tag) => tag.name ?? "")),
+    fullTrack: true,
+  };
+}
+
+async function searchOpenverse(query: string, signal?: AbortSignal): Promise<FullTrackResult[]> {
+  const url = new URL("https://api.openverse.org/v1/audio/");
+  url.searchParams.set("q", query);
+  url.searchParams.set("license", "cc0,by,by-sa,pdm");
+  url.searchParams.set("page_size", "15");
+  url.searchParams.set("mature", "false");
+
+  const response = await readJson<{ results?: OpenverseAudio[] }>(url.toString(), signal);
+  return (response.results ?? [])
+    .map(normalizeOpenverseTrack)
+    .filter((track): track is FullTrackResult => Boolean(track));
+}
+
+
+async function searchCcMixter(query: string, signal?: AbortSignal): Promise<FullTrackResult[]> {
+  let xml = "";
+  if (isTauri()) {
+    xml = await invoke<string>("search_ccmixter", { query });
+  } else {
+    const url = new URL("/api/ccmixter-search", window.location.origin);
+    url.searchParams.set("q", query);
+    const controller = new AbortController();
+    const abortParent = () => controller.abort();
+    if (signal?.aborted) controller.abort();
+    else signal?.addEventListener("abort", abortParent, { once: true });
+    const timeout = window.setTimeout(() => controller.abort(), 6500);
+
+    try {
+      const response = await fetch(url, {
+        method: "GET",
+        signal: controller.signal,
+        cache: "default",
+        headers: { Accept: "application/rss+xml,application/xml,text/xml;q=0.9" },
+      });
+      if (!response.ok) throw new Error("ccMixter вернул HTTP " + response.status);
+      const contentType = response.headers.get("content-type") ?? "";
+      if (!/xml|rss/i.test(contentType)) throw new Error("ccMixter API вернул неожиданный формат");
+      xml = await response.text();
+    } finally {
+      window.clearTimeout(timeout);
+      signal?.removeEventListener("abort", abortParent);
+    }
+  }
+
+  if (signal?.aborted || xml.length > 1_000_000) return [];
+  const document = new DOMParser().parseFromString(xml, "application/xml");
+  if (document.querySelector("parsererror")) throw new Error("ccMixter вернул некорректный RSS");
+  const items = Array.from(document.getElementsByTagName("item"));
+  const tracks: FullTrackResult[] = [];
+
+  for (const item of items) {
+    const title = item.getElementsByTagName("title").item(0)?.textContent?.trim() ?? "";
+    const link = safeHttpUrl(item.getElementsByTagName("link").item(0)?.textContent?.trim());
+    const creatorNode = item.getElementsByTagNameNS("*", "creator").item(0);
+    const authorNode = item.getElementsByTagName("author").item(0);
+    const artist = (creatorNode?.textContent ?? authorNode?.textContent ?? "").trim();
+    const guid = item.getElementsByTagName("guid").item(0)?.textContent?.trim();
+    if (!title || !artist || !link) continue;
+
+    tracks.push({
+      id: guid || link,
+      providerId: "catalog-site",
+      providerName: "ccMixter · CC BY",
+      title,
+      artist,
+      durationMs: 0,
+      sourceUrl: link,
+      streamUrl: link,
+      playbackKind: "site",
+      licenseName: "CC BY",
+      tags: [],
+      fullTrack: true,
+    });
+  }
+  return tracks;
+}
+
+
 function isAllowedArchiveLicense(value: string): boolean {
   const license = value.toLowerCase();
   return license.includes("creativecommons.org/licenses/") ||
@@ -768,6 +895,13 @@ export function getMusicProviders(): ProviderHealth[] {
       detail: "Официальный API · полнотрековый стрим",
     },
     {
+      id: "openverse",
+      name: "Openverse",
+      configured: true,
+      state: "ready",
+      detail: "Открыто лицензированное аудио · CC0 / BY / BY-SA / Public Domain",
+    },
+    {
       id: "youtube",
       name: "YouTube",
       configured: Boolean(youtubeApiKey),
@@ -843,6 +977,8 @@ export async function searchFullTrackSources(
     run: () => Promise<FullTrackResult[]>;
   }> = [
     { providerId: "audius", run: () => searchAudius(normalized, signal) },
+    { providerId: "openverse", run: () => searchOpenverse(normalized, signal) },
+    { providerId: "catalog-site", run: () => searchCcMixter(normalized, signal) },
     { providerId: "custom-url", run: async () => searchDirectAudio(normalized) },
   ];
 

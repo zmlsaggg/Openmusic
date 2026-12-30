@@ -51,6 +51,31 @@ const CONFIGS: SiteConfig[] = [
   { id: "hasenchat", label: "HasenChat Music", host: "hasenchat.com" },
   { id: "the-wave", label: "THE WAVE", host: "thewave-music.com" },
   { id: "dogmazic", label: "Dogmazic", host: "dogmazic.net" },
+
+  // Additional user-provided catalogue candidates. Search defaults are managed separately.
+  { id: "izvuch", label: "i.Zvuch", host: "i.zvuch.com" },
+  { id: "muzmos", label: "Muzmos", host: "muzmos.org" },
+  { id: "mp3uk", label: "MP3UK", host: "mp3uk.net" },
+  { id: "musify-club", label: "Musify", host: "musify.club" },
+  { id: "muzofond-fm", label: "Muzofond", host: "muzofond.fm" },
+  { id: "vkmusic", label: "VKMusic", host: "vkmusic.me" },
+  { id: "muzze", label: "Muzze", host: "muzze.net" },
+  { id: "mp3phoenix", label: "MP3Phoenix", host: "mp3phoenix.net" },
+  { id: "vol-az", label: "Vol.az", host: "vol.az" },
+  { id: "mp3kino", label: "MP3Kino", host: "mp3kino.net" },
+  { id: "mp3ru", label: "MP3.ru", host: "mp3.ru" },
+  { id: "vip-music", label: "Vip-music", host: "vip-music.net" },
+  { id: "top-hit-ua", label: "Top-hit.org.ua", host: "top-hit.org.ua" },
+  { id: "allmp3", label: "Allmp3", host: "allmp3.in" },
+  { id: "mp3mag", label: "MP3mag", host: "mp3mag.net" },
+  { id: "free-music-ws", label: "Free-music.ws", host: "free-music.ws" },
+  { id: "muzokey", label: "Muzokey", host: "muzokey.net" },
+  { id: "mp3park", label: "MP3Park", host: "mp3park.net" },
+  { id: "music-fc", label: "Music-fc", host: "music-fc.ru" },
+  { id: "mp3-pm", label: "MP3.pm", host: "mp3.pm" },
+  { id: "lyrics-pesni", label: "Lyrics-pesni artist pages", host: "lyrics-pesni.com" },
+  { id: "muzub", label: "Muzub", host: "muzub.net" },
+  { id: "drivemusic", label: "DriveMusic", host: "drivemusic.club" },
 ];
 
 function hostMatches(url: string | undefined, host: string): boolean {

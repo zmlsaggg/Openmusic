@@ -1,86 +1,98 @@
-# CatalogAggregatorService implementation plan
+# Catalog search and aggregation implementation plan
 
 ## Repository analysis
 
-The repository is a TypeScript monorepo with a React/Vite client in apps/web, shared types in packages/core, and a Tauri 2 desktop wrapper. There is no .NET solution or existing C# backend. The implementation therefore uses TypeScript and the existing React client rather than introducing an unrelated C# project.
+OpenMusic is a TypeScript monorepo: React + Vite in apps/web, Tauri 2 for desktop/mobile, Cloudflare Pages Functions under functions/api, and no .NET solution or C# backend. The implementation therefore stays in TypeScript and Rust rather than introducing an unrelated C# project.
 
-The current account, likes, playlist and player data are local to the device. This first aggregator implementation stores imported collections in localStorage; it does not add a cloud account or server database.
+The local profile, playlists, imported collections, likes and play counts remain on the device. Search does not add a cloud account or server-side user tracking.
 
 ## Files created
 
 | File | Responsibility |
 | --- | --- |
-| apps/web/src/catalog/types.ts | IMetadataSource, ImportedTrack, ImportedTrackSource, source-health and import contracts |
-| apps/web/src/catalog/normalization.ts | title/artist normalization, canonical keys, duration parsing, URL and licence checks |
-| apps/web/src/catalog/CatalogAggregatorService.ts | source registry, auto-detection, explicit adapter import, batch import, health validation and deduplication |
-| apps/web/src/catalog/PopularityEngine.ts | weighted local/external metrics and artist ranking |
-| apps/web/src/catalog/sources/SpotifyExportSource.ts | Spotify account JSON/CSV export importer |
-| apps/web/src/catalog/sources/YandexPlaylistSource.ts | public Yandex Music playlist metadata importer |
-| apps/web/src/catalog/sources/SoundCloudEmbedSource.ts | public oEmbed and official Widget API playlist importer |
-| apps/web/src/catalog/sources/YouTubePlaylistSource.ts | YouTube video oEmbed and public/unlisted playlist importer |
-| apps/web/src/catalog/sources/UniversalHtmlSource.ts | Schema.org/JSON-LD/OpenGraph HTML parser |
-| apps/web/src/catalog/sources/Mp3ArchiveSource.ts | metadata parser for MP3-style archive cards |
-| apps/web/src/catalog/sources/AudioComMdundoSource.ts | artist-page / track-card metadata parser |
-| apps/web/src/catalog/sources/index.ts | adapter exports |
+| apps/web/src-tauri/src/catalog.rs | Native Tauri commands for public HTML catalogue search and ccMixter RSS search. Host allowlist, redirects, timeouts, response-size caps, robots.txt rules and cached homepage preflight are enforced here. |
+| functions/api/ccmixter-search.ts | Same-origin RSS proxy for the web build; calls the documented ccMixter Query API and limits responses to CC-BY results. |
 
 ## Files modified
 
-| File | Changes |
+| File | Responsibility |
 | --- | --- |
-| apps/web/src/App.tsx | transfer page, upload/paste form, imported collections, artist chips and artist profile, source playback resolution |
-| apps/web/src/providers.ts | removed the paid SoundCloud Developer API search/token dependency; exposed the session-only YouTube key for free playlist listing; SoundCloud status now points to the keyless Widget importer |
-| apps/web/src/styles.css | import form, collections, artist avatars, track cards and mobile layouts |
-| README.md | free transfer setup, privacy and source limitations |
-| docs/provider-policy.md | provider-specific rules, licensing and source-health definitions |
-| docs/architecture.md | client-side aggregator architecture |
+| apps/web/src/catalog/CatalogNetworkSearch.ts | Central 55-site registry, enabled defaults, native Tauri / Pages API transport, bounded parallel fan-out, track matching and deduplication. |
+| apps/web/src/catalog/sources/Mp3CatalogSiteSource.ts | HTML metadata adapter registry extended with additional catalogue domains. It parses public track cards and structured metadata; it does not extract hidden media URLs. |
+| apps/web/src-tauri/Cargo.toml | Adds reqwest + rustls, scraper, serde and url for the native request/parser path. |
+| apps/web/src-tauri/src/lib.rs | Registers the native catalogue commands with Tauri. |
+| functions/api/catalog-search.ts | Expands the Cloudflare Pages source allowlist while retaining same-host redirects, robots checks, size limits and public-form discovery. |
+| apps/web/src/providers.ts | Adds Openverse CC0/BY/BY-SA/Public-Domain audio and ccMixter CC-BY results; keeps Audius, Jamendo, Internet Archive, YouTube and user-owned sources. |
+| apps/web/src/App.tsx | Combines local and external provider tracks into one Catalog list; removes source status/error clutter from search; persists source toggles in Settings. |
+| apps/web/src/styles.css | Adds compact provider rows and source toggles for Settings. |
+| README.md, docs/architecture.md, docs/mp3-catalog-sources.md | Documents the actual runtime boundary, sources and limitations. |
 
-## Integrations
+## Search flow
 
-### Spotify
+~~~text
+Search input
+   |
+   +--> Full-track APIs: Audius / Openverse / ccMixter / Jamendo /
+   |    Internet Archive / YouTube / connected OpenSubsonic
+   |
+   +--> Enabled HTML catalogues (bounded parallel fan-out)
+           |
+           +--> Tauri: native Rust command (desktop/mobile)
+           |
+           +--> Web: Cloudflare Pages Function
+           |
+           +--> parse HTML cards / Schema.org / OpenGraph
+   |
+   +--> match score + Artist/Title dedupe
+   |
+   +--> one Catalog list -> playback router
+~~~
 
-Spotify's API Development Mode currently requires Spotify Premium. The importer does not depend on that API. It accepts the user's own official account export (JSON/CSV) with track, artist, album and Spotify URI metadata. The user extracts the export archive before importing its playlist file.
+All enabled HTML sources are queried. The client no longer stops catalogue search merely because Audius or another API found an exact-looking result. The fan-out is bounded to ten simultaneous sites so a long candidate list does not create an unbounded burst.
 
-### Yandex Music
+## HTML archive rules
 
-Public playlist links use the playlist metadata endpoint. A transient, user-supplied token is optional for private lists. This is an unofficial web API surface, not a guaranteed third-party API; CORS, regions and provider changes can make it unavailable.
+The HTML catalogue adapter reads visible card metadata, Schema.org/JSON-LD and OpenGraph values. It retains the original public track page as the playback target. It does not harvest hidden MP3 URLs, bypass login/anti-bot barriers, rotate proxies, solve CAPTCHAs or mirror copyrighted files.
 
-### SoundCloud
+For a source page to appear in automated search, it must have a public search form that can be discovered on its homepage and a search path allowed by its robots.txt. A registry entry is not a guarantee that a site is currently online or compatible.
 
-The paid SoundCloud Developer API integration was removed. Public track and playlist links now use the no-key oEmbed endpoint and official Widget API getSounds. Playback remains in the official SoundCloud widget.
+## Tauri vs. web transport
 
-### YouTube
+The previous implementation built /api/catalog-search from window.location.origin. In a packaged Tauri app that origin is tauri.localhost, where the Cloudflare Pages Function does not exist. The app therefore received the SPA HTML document and attempted to parse <!doctype html> as JSON.
 
-Single videos use public oEmbed. Public/unlisted playlist metadata uses playlistItems.list through the free standard Data API quota. Playback remains in the official YouTube iframe player.
+Tauri now invokes a native command instead. The command:
+- accepts only known catalogue IDs and 2–120 character queries;
+- fetches the source homepage and robots.txt;
+- caches the preflight data for five minutes;
+- discovers a public GET/POST search form;
+- submits only to the same registrable host;
+- rejects cross-host redirects, non-HTML responses and pages larger than 1.5 MB;
+- uses bounded network timeouts and no cookies or credentials.
 
-## Autonomous routing and status
+The web build continues to use the Pages Function. The client validates the response content type before parsing JSON, so an SPA fallback cannot become a repeated JSON parse error.
 
-The aggregator merges tracks by normalized Artist + Title, retains separate provider IDs/source links, and checks permitted page/media URLs:
-- active: source returned valid metadata and is usable through its allowed interface;
-- degraded: metadata exists but CORS, embedding, region restrictions or playback validation prevent confirmation;
-- inactive: explicit 401/403/404/410/5xx, empty response or removed content.
+## Additional licensed audio APIs
 
-A CORS error is not treated as proof that the origin is dead. Only explicitly licensed CC/Public Domain media URLs can become direct audio sources. Generic HTML and MP3-style archive adapters do not harvest arbitrary hidden MP3 links.
+- Openverse: public audio search API; results are accepted only for CC0, CC-BY, CC-BY-SA and Public Domain Mark licences with a valid media URL and creator/landing-page metadata.
+- ccMixter: public ccHost Query API RSS search, restricted to Attribution (lic=by) results. Playback stays on the original ccMixter page. The API has a same-origin Pages proxy for web and a native Tauri command for desktop.
 
-## PopularityEngine
+These API adapters are separate from the MP3/community HTML catalogues. They do not imply that any arbitrary catalogue MP3 is licensed for redistribution.
 
-totalPopularity = local plays + weighted external metrics from active sources.
+## Track state and ranking
 
-Metrics from degraded/inactive sources contribute zero. Artist cards are ordered by popularity; selecting an artist opens the profile containing that artist's imported tracks.
+totalPopularity = local plays + weighted external metrics from active sources
 
-## Browser and backend boundary
+Only active sources contribute external metrics. CORS/network denial is not proof that a source is dead; it remains degraded or is omitted from the current search. A metadata card without a confirmed stream is not presented as a verified direct audio file.
 
-The current app is frontend-only. A browser cannot bypass CORS to fetch arbitrary HTML pages. The generic HTML parsers accept uploaded/saved HTML snapshots or pasted markup and an optional original source URL. Public Yandex/YouTube endpoints may still be blocked by provider CORS.
+## Verification checklist
 
-A future API service can host the same adapter contract, but it must use an allowlisted fetch policy and SSRF protection. It must not turn the browser app into an unrestricted MP3 proxy or ignore provider terms.
-
-## Manual verification checklist
-
-1. Import one Spotify playlist JSON and one CSV export.
-2. Import a public Yandex playlist URL; verify a clean error when the endpoint denies CORS/access.
-3. Import a public SoundCloud playlist; verify that imported items play in the official widget.
-4. Import one YouTube video without a key, then a public playlist with a free YouTube Data API key.
-5. Import a saved HTML page with JSON-LD MusicRecording and verify title/artist/artwork extraction.
-6. Import a generic HTML archive card without a licence; verify metadata remains degraded and Play does not use the media link.
-7. Import a CC/Public Domain track with a declared content URL; verify HEAD/Range validation and active playback only when the source confirms a non-empty file.
-8. Import duplicate artist/title pairs from two sources; verify one catalogue entry with both original source links.
-9. Open an artist chip; verify the artist profile and popularity order.
+1. Confirm packaged Tauri search invokes search_catalog, not tauri.localhost/api/catalog-search.
+2. Confirm HTML responses are never passed to response.json().
+3. Search a title present in Audius and ensure HTML sources are still queried.
+4. Search across several enabled HTML sources and confirm duplicate Artist + Title rows collapse.
+5. Disable a source in Settings, search again, and confirm it is skipped; restart the app and confirm the toggle persists.
+6. Confirm a blocked/empty source does not generate repeated error lines in the search UI.
+7. Confirm Openverse only returns accepted licences and displays creator/source attribution.
+8. Confirm ccMixter queries use the public Query API and CC-BY filter; playback remains on the original page.
+9. Confirm no HTML adapter extracts hidden audio URLs or changes source-site access controls.
+10. Run web typecheck/build and Windows Tauri build in CI.

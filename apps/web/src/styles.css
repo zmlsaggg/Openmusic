@@ -816,7 +816,7 @@ h1, h2, h3 { letter-spacing: -.03em; }
   border: 1px solid var(--line);
   border-radius: 8px;
   display: grid;
-  grid-template-columns: 50px minmax(0, 1fr) auto 52px 116px;
+  grid-template-columns: 50px minmax(0, 1fr) 52px;
   align-items: center;
   gap: 12px;
   background: var(--surface);
@@ -1095,3 +1095,116 @@ h1, h2, h3 { letter-spacing: -.03em; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { border: 2px solid var(--bg); border-radius: 10px; background: #24343a; }
 ::-webkit-scrollbar-thumb:hover { background: #2f464d; }
+
+
+/* Compact source controls live in Settings, not in every search result. */
+.catalog-source-settings { margin-top: 16px; }
+.catalog-source-manager {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.catalog-source-manager-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.catalog-source-manager-head strong { color: var(--text); font-size: 12px; }
+.catalog-source-manager-head span { color: var(--muted); font: 10px "IBM Plex Mono", monospace; }
+.catalog-source-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 6px;
+}
+.catalog-source-toggle {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  cursor: pointer;
+}
+.catalog-source-toggle:hover { border-color: var(--line-strong); }
+.catalog-source-toggle input {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.catalog-source-toggle > span { min-width: 0; display: grid; gap: 2px; }
+.catalog-source-toggle strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.catalog-source-toggle small {
+  overflow: hidden;
+  color: var(--subtle);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.catalog-source-more { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.catalog-source-more summary { color: var(--muted); font-size: 11px; cursor: pointer; }
+.catalog-source-more .catalog-source-grid { margin-top: 10px; max-height: 320px; overflow: auto; padding-right: 4px; }
+
+
+.search-artists {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.search-artists .section-heading { margin-bottom: 10px; }
+.search-artists .section-heading h2 { font-size: 15px; }
+.search-artist-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.search-artist-item {
+  min-width: 0;
+  max-width: 220px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 10px 6px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+}
+.search-artist-item:hover { border-color: var(--line-strong); background: var(--surface-2); }
+.search-artist-item img,
+.search-artist-fallback {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.search-artist-fallback {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: var(--surface-2);
+}
+.search-artist-item > span:last-child { min-width: 0; display: grid; gap: 2px; }
+.search-artist-item strong {
+  max-width: 150px;
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-artist-item small { color: var(--subtle); font-size: 9px; }
