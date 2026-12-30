@@ -479,10 +479,9 @@ type ProviderTrackRowProps = {
   track: FullTrackResult;
   active: boolean;
   onPlay: (track: FullTrackResult) => void;
-  onAdd: (track: FullTrackResult) => void;
 };
 
-function ProviderTrackRow({ track, active, onPlay, onAdd }: ProviderTrackRowProps) {
+function ProviderTrackRow({ track, active, onPlay }: ProviderTrackRowProps) {
   return (
     <article className={"provider-track-row" + (active ? " active" : "")}>
       <button className="provider-track-cover" onClick={() => onPlay(track)} aria-label={"Play " + track.title}>
@@ -492,13 +491,11 @@ function ProviderTrackRow({ track, active, onPlay, onAdd }: ProviderTrackRowProp
       <div className="provider-track-copy">
         <button className="provider-track-title" onClick={() => onPlay(track)}>{track.title}</button>
         <span>{track.artist}{track.album ? " · " + track.album : ""}</span>
+        {track.providerId === "openverse" && track.licenseName && (
+          <small>{track.providerName} · {track.licenseName}</small>
+        )}
       </div>
       <span className="provider-track-duration">{formatDuration(track.durationMs)}</span>
-      <div className="provider-track-actions">
-        <button className="subtle-icon" onClick={() => onPlay(track)} aria-label="Слушать"><Play size={15} fill="currentColor" /></button>
-        <button className="subtle-icon" onClick={() => onAdd(track)} aria-label="Добавить в очередь"><Plus size={17} /></button>
-        <a className="subtle-icon provider-source-link" href={track.sourceUrl} target="_blank" rel="noreferrer" aria-label={"Открыть " + track.providerName}><ExternalLink size={15} /></a>
-      </div>
     </article>
   );
 }
@@ -1995,7 +1992,6 @@ export default function App() {
                         track={track}
                         active={currentFullTrack?.providerId === track.providerId && currentFullTrack.id === track.id}
                         onPlay={(item) => { void playFullTrack(item); }}
-                        onAdd={addFullTrackToQueue}
                       />
                     ))}
                   </div>
