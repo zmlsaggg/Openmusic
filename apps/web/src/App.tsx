@@ -15,7 +15,6 @@ import {
   Pause,
   ExternalLink,
   Search,
-  Settings,
   UserRound,
   Volume1,
   Volume2,
