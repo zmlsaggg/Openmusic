@@ -78,7 +78,7 @@ pub fn run() {
         });
 
     builder
-        .invoke_handler(tauri::generate_handler![catalog::search_catalog])
+        .invoke_handler(tauri::generate_handler![catalog::search_catalog, catalog::search_ccmixter])
         .run(tauri::generate_context!())
         .expect("failed to start OpenMusic application");
 }
