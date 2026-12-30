@@ -1,3 +1,5 @@
+mod catalog;
+
 #[cfg(desktop)]
 use tauri::{
     menu::{Menu, MenuItem},
@@ -76,6 +78,7 @@ pub fn run() {
         });
 
     builder
+        .invoke_handler(tauri::generate_handler![catalog::search_catalog])
         .run(tauri::generate_context!())
         .expect("failed to start OpenMusic application");
 }
