@@ -1265,7 +1265,7 @@ button, a { transition: color .18s ease, background-color .18s ease, border-colo
   animation: content-arrive .55s cubic-bezier(.2,.7,.2,1) both;
 }
 .hero-banner::before { opacity: .11; background-size: 42px 42px; }
-.hero-copy h1 { font-size: clamp(40px, 4.6vw, 64px); letter-spacing: -2.8px; }
+ .hero-copy h1 { margin-top: 0; font-size: clamp(40px, 4.6vw, 64px); letter-spacing: -2.8px; }
 .hero-copy p { font-size: 13px; }
 .hero-actions { gap: 12px; }
 .hero-primary, .hero-secondary { min-height: 44px; border-radius: 11px; font-size: 12px; }
@@ -1308,7 +1308,7 @@ button, a { transition: color .18s ease, background-color .18s ease, border-colo
 .search-large input { font-size: 14px; }
 .search-hints button, .mood-filter-row button { min-height: 34px; padding-inline: 13px; font-size: 10px; }
 .wave-intro { border-radius: 18px; padding: 30px 34px; }
-.wave-intro h1 { font-size: 34px; }
+ .wave-intro h1 { margin-top: 0; font-size: 34px; }
 .mood-card { min-height: 86px; border-radius: 13px; font-size: 13px; }
 .track-tile, .mood-card, .library-card, .playlist-card, .fan-chart-row, .imported-track-card {
   animation: content-arrive .45s cubic-bezier(.2,.7,.2,1) both;
@@ -1429,8 +1429,10 @@ button:disabled { cursor: not-allowed; opacity: .48; }
   .player-end { gap: 5px; }
   .player-end > button:first-child { display: none; }
   .player-end > button { padding: 6px; font-size: 8px; }
-  .mobile-nav { grid-template-columns: repeat(5,minmax(0,1fr)); }
+  .mobile-nav { grid-template-columns: repeat(6,minmax(0,1fr)); }
   .mobile-nav .nav-link { font-size: 8px; }
+  .track-row { grid-template-columns: 43px minmax(0,1fr) 104px; }
+  .row-actions .subtle-icon { width: 34px; height: 34px; }
   .settings-panel { padding: 15px 13px; }
 }
 @media (prefers-reduced-motion: reduce) {
