@@ -58,7 +58,7 @@ import {
   type ProviderSearchResult,
 } from "./providers";
 import { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
-import { searchCatalogNetwork } from "./catalog/CatalogNetworkSearch";
+import { CATALOG_SEARCH_SOURCES, DEFAULT_ENABLED_CATALOG_SOURCE_IDS, searchCatalogNetwork } from "./catalog/CatalogNetworkSearch";
 import { PopularityEngine } from "./catalog/PopularityEngine";
 import { censorExplicitText, getChartMonthKey, loadLocalFanChart, loadMonthlyFanChart, recordFanChartEvent, type FanChartEntry, type FanChartSnapshot } from "./fanChart";
 import type { ImportedCollection, ImportedTrack, SourceImportInput } from "./catalog/types";
@@ -493,11 +493,8 @@ function ProviderTrackRow({ track, active, onPlay, onAdd }: ProviderTrackRowProp
         <button className="provider-track-title" onClick={() => onPlay(track)}>{track.title}</button>
         <span>{track.artist}{track.album ? " · " + track.album : ""}</span>
         <small>
-          {track.providerName}
-          {track.licenseName ? " · " + track.licenseName : ""}
-        </small>
+
       </div>
-      <span className="full-track-pill">{track.playbackKind === "youtube" ? "VIDEO" : track.playbackKind === "soundcloud" ? "SC" : track.playbackKind === "site" ? "SITE" : "FULL"}</span>
       <span className="provider-track-duration">{formatDuration(track.durationMs)}</span>
       <div className="provider-track-actions">
         <button className="subtle-icon" onClick={() => onPlay(track)} aria-label="Слушать"><Play size={15} fill="currentColor" /></button>
@@ -526,6 +523,7 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [providerResults, setProviderResults] = useState<ProviderSearchResult>({ tracks: [], failures: [] });
   const [providerSearchLoading, setProviderSearchLoading] = useState(false);
+  const [enabledCatalogSources, setEnabledCatalogSources] = useState<string[]>(() => readStorage("openmusic:catalog-enabled-sources", DEFAULT_ENABLED_CATALOG_SOURCE_IDS));
   const [jamendoConfigVersion, setJamendoConfigVersion] = useState(0);
   const [profileName, setProfileName] = useState<string>(() => readStorage("openmusic:profile-name", "Гость"));
   const [releaseUpdate, setReleaseUpdate] = useState<ReleaseUpdate | null>(null);
@@ -607,6 +605,7 @@ export default function App() {
   useEffect(() => writeStorage("openmusic:recent", recentIds), [recentIds]);
   useEffect(() => writeStorage("openmusic:playlists", playlists), [playlists]);
   useEffect(() => writeStorage("openmusic:profile-name", profileName.trim() || "Гость"), [profileName]);
+  useEffect(() => writeStorage("openmusic:catalog-enabled-sources", enabledCatalogSources), [enabledCatalogSources]);
   useEffect(() => writeStorage("openmusic:volume", volumePercent), [volumePercent]);
   useEffect(() => writeStorage("openmusic:imported-collections", importedCollections), [importedCollections]);
   useEffect(() => writeStorage("openmusic:radio-events", radioEvents), [radioEvents]);
@@ -826,12 +825,12 @@ export default function App() {
       setProviderSearchLoading(true);
       searchFullTrackSources(query, controller.signal)
         .then(async (providerResult) => {
-          // A high-confidence provider match is enough for this query. Avoid
-          // launching the community-catalog fan-out when the exact track is ready.
-          if (findBestTrackMatchForQuery(query, providerResult.tracks)) {
-            return { providerResult, catalogResult: { tracks: [], failures: [] } };
-          }
-          const catalogResult = await searchCatalogNetwork(query, catalogAggregatorRef.current, controller.signal);
+          const catalogResult = await searchCatalogNetwork(
+            query,
+            catalogAggregatorRef.current,
+            controller.signal,
+            enabledCatalogSources,
+          );
           return { providerResult, catalogResult };
         })
         .then(({ providerResult, catalogResult }) => {
@@ -869,7 +868,7 @@ export default function App() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, page, jamendoConfigVersion]);
+  }, [query, page, jamendoConfigVersion, enabledCatalogSources]);
 
   useEffect(() => writeStorage("openmusic:provider-startup-ms", providerStartupMs), [providerStartupMs]);
 
@@ -1985,41 +1984,12 @@ export default function App() {
               {!query && <div className="search-hints"><span>Примеры:</span>{["Платина Король", "MORGENSHTERN Cadillac", "trip-hop", "darkwave"].map((tag) => <button key={tag} onClick={() => setQuery(tag)}>{tag}</button>)}</div>}
 
               <section className="home-section search-local-section">
-                <SectionHeading title="Каталог" action="Выбери трек — найдём полную версию" />
-                {renderTrackRows(filteredTracks)}
-              </section>
-
-              <section className="home-section provider-search-section">
                 <div className="section-heading">
-                  <h2>Полные треки из источников</h2>
-                  <span className="provider-count">{providerResults.tracks.length} найдено</span>
+                  <h2>Каталог</h2>
+                  {providerSearchLoading && <span className="provider-count">Поиск…</span>}
                 </div>
-
-                <div className="source-status-list">
-                  {getMusicProviders().map((provider) => (
-                    <div className={"source-status source-" + provider.id} key={provider.id}>
-                      <span className={"source-status-dot" + (provider.state === "ready" ? " ready" : "")} />
-                      <strong>{provider.name}</strong>
-                      <small>{providerStartupMs[provider.id] ? (providerStartupMs[provider.id] / 1000).toFixed(1) + "s start" : provider.detail}</small>
-                    </div>
-                  ))}
-                </div>
-
-                <a className="manage-sources-link" href="#/settings"><Settings size={14} /> Управлять источниками и профилем <ArrowRight size={14} /></a>
-
-                {providerSearchLoading && (
-                  <div className="provider-loading"><span className="loading-spinner" /> Ищем полные версии в подключённых источниках…</div>
-                )}
-
-                {providerResults.failures.length > 0 && (
-                  <div className="provider-errors">
-                    {providerResults.failures.map((failure) => (
-                      <span key={failure.providerId}>{failure.providerId}: {failure.message}</span>
-                    ))}
-                  </div>
-                )}
-
-                {providerResults.tracks.length > 0 ? (
+                {filteredTracks.length > 0 && renderTrackRows(filteredTracks)}
+                {providerResults.tracks.length > 0 && (
                   <div className="provider-track-list">
                     {providerResults.tracks.map((track) => (
                       <ProviderTrackRow
@@ -2031,15 +2001,14 @@ export default function App() {
                       />
                     ))}
                   </div>
-                ) : (
-                  !providerSearchLoading && query.trim().length >= 2 && providerResults.failures.length === 0 && (
-                    <div className="provider-empty">В этих источниках ничего не найдено. Попробуй другое название или исполнителя.</div>
-                  )
                 )}
-
-                <p className="provider-footnote">
-                  Показываем только полные потоки, доступные через API источников. Превью не выдаются за полноценные треки.
-                </p>
+                {providerSearchLoading && query.trim().length >= 2 && (
+                  <div className="provider-loading"><span className="loading-spinner" /> Ищем треки…</div>
+                )}
+                {!providerSearchLoading && query.trim().length >= 2 && filteredTracks.length === 0 && providerResults.tracks.length === 0 && (
+                  <div className="provider-empty">Ничего не найдено</div>
+                )}
+                {!query.trim() && filteredTracks.length === 0 && renderTrackRows(filteredTracks)}
               </section>
             </>
           )}
@@ -2325,6 +2294,52 @@ export default function App() {
                       <span className={"source-provider-state" + (provider.configured ? " connected" : "")}>{provider.configured ? "Доступен" : "Настройка"}</span>
                     </div>
                   ))}
+                </div>
+
+                <div className="settings-subsection catalog-source-settings">
+                  <div className="settings-subhead"><Search size={17} /><div><strong>Источники поиска</strong><span>Выбери каталоги, в которых OpenMusic будет искать треки</span></div></div>
+                  <div className="catalog-source-manager">
+                    <div className="catalog-source-manager-head">
+                      <strong>Подключено к поиску</strong>
+                      <span>{enabledCatalogSources.length} из {CATALOG_SEARCH_SOURCES.length}</span>
+                    </div>
+                    <div className="catalog-source-grid">
+                      {CATALOG_SEARCH_SOURCES.filter((source) => source.defaultEnabled).map((source) => (
+                        <label className="catalog-source-toggle" key={source.id}>
+                          <input
+                            type="checkbox"
+                            checked={enabledCatalogSources.includes(source.id)}
+                            onChange={(event) => setEnabledCatalogSources((current) =>
+                              event.target.checked
+                                ? [...current, source.id]
+                                : current.filter((id) => id !== source.id)
+                            )}
+                          />
+                          <span><strong>{source.name}</strong><small>{source.host}</small></span>
+                        </label>
+                      ))}
+                    </div>
+                    <details className="catalog-source-more">
+                      <summary>Ещё сайты-кандидаты ({CATALOG_SEARCH_SOURCES.filter((source) => !source.defaultEnabled).length})</summary>
+                      <div className="catalog-source-grid">
+                        {CATALOG_SEARCH_SOURCES.filter((source) => !source.defaultEnabled).map((source) => (
+                          <label className="catalog-source-toggle" key={source.id}>
+                            <input
+                              type="checkbox"
+                              checked={enabledCatalogSources.includes(source.id)}
+                              onChange={(event) => setEnabledCatalogSources((current) =>
+                                event.target.checked
+                                  ? [...current, source.id]
+                                  : current.filter((id) => id !== source.id)
+                              )}
+                            />
+                            <span><strong>{source.name}</strong><small>{source.host}</small></span>
+                          </label>
+                        ))}
+                      </div>
+                    </details>
+                  </div>
+                  <p className="settings-note">Проверяются публичные формы поиска и правила robots.txt. Источник, который не отвечает или не имеет открытого поиска, просто пропускается.</p>
                 </div>
 
                 <div className="settings-subsection">
