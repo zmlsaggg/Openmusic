@@ -491,7 +491,7 @@ function ProviderTrackRow({ track, active, onPlay }: ProviderTrackRowProps) {
       <div className="provider-track-copy">
         <button className="provider-track-title" onClick={() => onPlay(track)}>{track.title}</button>
         <span>{track.artist}{track.album ? " · " + track.album : ""}</span>
-        {track.providerId === "openverse" && track.licenseName && (
+        {track.licenseName && (
           <small>{track.providerName} · {track.licenseName}</small>
         )}
       </div>
@@ -815,6 +815,7 @@ export default function App() {
       return;
     }
 
+    setProviderResults({ tracks: [], failures: [] });
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setProviderSearchLoading(true);
