@@ -1,0 +1,141 @@
+name: Auto release
+
+# Every merge into main that changes the application is published automatically.
+# The next patch version is derived from the newest tag, so no one has to pick a
+# version by hand and no release is ever "forgotten".
+on:
+  workflow_run:
+    workflows: ["Mobile builds"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Which part of the version to increment"
+        required: true
+        default: "patch"
+        type: choice
+        options: [patch, minor, major]
+      dry_run:
+        description: "Only print the version that would be released"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: auto-release-main
+  cancel-in-progress: false
+
+jobs:
+  dispatch-release:
+    name: Derive version and start the release build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Decide whether this commit needs a release
+        id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MOBILE_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          MOBILE_EVENT: ${{ github.event.workflow_run.event }}
+          MOBILE_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            # Pull-request builds are not releases.
+            if [ "$MOBILE_EVENT" != "push" ]; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "Skip: Mobile builds run was not triggered by a push to main."
+              exit 0
+            fi
+            echo "android_run_id=$MOBILE_RUN_ID" >> "$GITHUB_OUTPUT"
+            echo "Note: Mobile builds finished with conclusion '$MOBILE_CONCLUSION'."
+          else
+            echo "android_run_id=" >> "$GITHUB_OUTPUT"
+          fi
+
+          head_message=$(git log -1 --pretty=%B)
+          case "$head_message" in
+            *"[skip release]"*)
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "Skip: commit message asks to skip the release."
+              exit 0
+              ;;
+          esac
+
+          latest_tag=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          if [ -n "$latest_tag" ] && [ -z "$(git diff --name-only "$latest_tag" HEAD)" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skip: main has no changes since $latest_tag."
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Compute the next version
+        id: version
+        if: steps.gate.outputs.run == 'true'
+        env:
+          BUMP: ${{ inputs.bump || 'patch' }}
+        run: |
+          set -euo pipefail
+          latest_tag=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          latest_tag=${latest_tag:-v0.1.0}
+          version=${latest_tag#v}
+          IFS='.' read -r major minor patch <<< "$version"
+          major=${major:-0}; minor=${minor:-0}; patch=${patch%%[+-]*}; patch=${patch:-0}
+          case "$BUMP" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            *) patch=$((patch + 1)) ;;
+          esac
+          # Never collide with an existing tag if releases were tagged out of order.
+          candidate="v$major.$minor.$patch"
+          while git rev-parse -q --verify "refs/tags/$candidate" > /dev/null; do
+            patch=$((patch + 1))
+            candidate="v$major.$minor.$patch"
+          done
+          echo "next=$candidate" >> "$GITHUB_OUTPUT"
+          echo "Newest published version: $latest_tag → next release: $candidate"
+
+      - name: Start the release workflow
+        if: steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXT_VERSION: ${{ steps.version.outputs.next }}
+          ANDROID_RUN_ID: ${{ steps.gate.outputs.android_run_id }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: would release $NEXT_VERSION (android run: ${ANDROID_RUN_ID:-auto})."
+            exit 0
+          fi
+          if gh release view "$NEXT_VERSION" > /dev/null 2>&1; then
+            echo "Release $NEXT_VERSION already exists, nothing to do."
+            exit 0
+          fi
+          gh workflow run release.yml \
+            --ref main \
+            -f "tag_name=$NEXT_VERSION" \
+            -f "android_run_id=$ANDROID_RUN_ID"
+          echo "Release $NEXT_VERSION dispatched from main."
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Auto release"
+            echo ""
+            echo "- Release needed: ${{ steps.gate.outputs.run }}"
+            echo "- Version: ${{ steps.version.outputs.next || '—' }}"
+            echo "- Android run reused: ${{ steps.gate.outputs.android_run_id || 'auto-detect' }}"
+          } >> "$GITHUB_STEP_SUMMARY"

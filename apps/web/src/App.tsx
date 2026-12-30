@@ -64,6 +64,7 @@ import {
 } from "./providers";
 import { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
 import { CATALOG_SEARCH_SOURCES, DEFAULT_ENABLED_CATALOG_SOURCE_IDS, searchCatalogNetwork } from "./catalog/CatalogNetworkSearch";
+import { catalogAudioModeLabel } from "./catalog/siteAdapters";
 import { PopularityEngine } from "./catalog/PopularityEngine";
 import { censorExplicitText, getChartMonthKey, loadLocalFanChart, loadMonthlyFanChart, recordFanChartEvent, type FanChartEntry, type FanChartSnapshot } from "./fanChart";
 import type { ImportedCollection, ImportedTrack, SourceImportInput } from "./catalog/types";
@@ -2775,7 +2776,7 @@ export default function App() {
                                 : current.filter((id) => id !== source.id)
                             )}
                           />
-                          <span><strong>{source.name}</strong><small>{source.host}</small></span>
+                          <span><strong>{source.name}</strong><small>{source.host} · {catalogAudioModeLabel(source.id, source.host, source.name)}</small></span>
                         </label>
                       ))}
                     </div>
@@ -2793,7 +2794,7 @@ export default function App() {
                                   : current.filter((id) => id !== source.id)
                               )}
                             />
-                            <span><strong>{source.name}</strong><small>{source.host}</small></span>
+                            <span><strong>{source.name}</strong><small>{source.host} · {catalogAudioModeLabel(source.id, source.host, source.name)}</small></span>
                           </label>
                         ))}
                       </div>
