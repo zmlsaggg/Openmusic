@@ -77,12 +77,38 @@ function hasUnrequestedVersion(candidate: TrackMatchCandidate, query: string): b
   });
 }
 
+function isSingleTypoMatch(first: string, second: string): boolean {
+  if (first.length < 6 || second.length < 6 || Math.abs(first.length - second.length) > 1) return false;
+  let left = 0;
+  let right = 0;
+  let edits = 0;
+  while (left < first.length && right < second.length) {
+    if (first[left] === second[right]) {
+      left += 1;
+      right += 1;
+      continue;
+    }
+    edits += 1;
+    if (edits > 1) return false;
+    if (first.length > second.length) left += 1;
+    else if (second.length > first.length) right += 1;
+    else {
+      left += 1;
+      right += 1;
+    }
+  }
+  if (left < first.length || right < second.length) edits += 1;
+  return edits <= 1;
+}
+
 function fieldScore(queryTokens: string[], field: string): number {
   if (!queryTokens.length || !field.trim()) return 0;
   const fieldTokens = tokens(field);
   const compact = fold(field).replace(/\s+/g, "");
   const matched = queryTokens.filter((term) =>
-    fieldTokens.includes(term) || (term.length >= 6 && compact.includes(term)),
+    fieldTokens.includes(term) ||
+    fieldTokens.some((candidateToken) => isSingleTypoMatch(term, candidateToken)) ||
+    (term.length >= 6 && compact.includes(term)),
   ).length;
   if (!matched) return 0;
 
