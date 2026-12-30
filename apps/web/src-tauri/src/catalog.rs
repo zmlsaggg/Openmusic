@@ -433,3 +433,70 @@ pub async fn search_catalog(source_id: String, query: String) -> Result<CatalogS
         html,
     })
 }
+
+
+#[tauri::command]
+pub async fn search_ccmixter(query: String) -> Result<String, String> {
+    let query = query.trim();
+    if query.chars().count() < 2 || query.chars().count() > 120 {
+        return Err("Поисковый запрос должен содержать от 2 до 120 символов.".to_string());
+    }
+
+    let client = Client::builder()
+        .user_agent("OpenMusic/0.1 (+https://github.com/zmlsaggg/Openmusic)")
+        .timeout(Duration::from_secs(7))
+        .redirect(Policy::custom(|attempt| {
+            if attempt.previous().len() >= 3 {
+                return attempt.stop();
+            }
+            if attempt.url().host_str().map(|host| host_matches(host, "ccmixter.org")).unwrap_or(false) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
+        .build()
+        .map_err(|error| format!("Не удалось создать HTTP-клиент ccMixter: {error}"))?;
+
+    let mut url = Url::parse("https://ccmixter.org/api/query")
+        .map_err(|error| format!("Некорректный адрес ccMixter: {error}"))?;
+    url.query_pairs_mut()
+        .append_pair("f", "rss")
+        .append_pair("search", query)
+        .append_pair("search_type", "all")
+        .append_pair("lic", "by")
+        .append_pair("limit", "12");
+
+    let response = client
+        .get(url)
+        .header("Accept", "application/rss+xml,application/xml,text/xml;q=0.9")
+        .send()
+        .await
+        .map_err(|error| format!("ccMixter недоступен: {error}"))?;
+
+    if !response.status().is_success() {
+        return Err(format!("ccMixter ответил HTTP {}.", response.status()));
+    }
+    if !host_matches(response.url().host_str().unwrap_or_default(), "ccmixter.org") {
+        return Err("ccMixter перенаправил на другой домен.".to_string());
+    }
+
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !content_type.is_empty()
+        && !content_type.contains("xml")
+        && !content_type.contains("rss")
+    {
+        return Err("ccMixter вернул неожиданный формат вместо RSS.".to_string());
+    }
+
+    let xml = read_bounded(response, 1_000_000).await?;
+    if xml.trim().is_empty() {
+        return Err("ccMixter вернул пустой RSS.".to_string());
+    }
+    Ok(xml)
+}
