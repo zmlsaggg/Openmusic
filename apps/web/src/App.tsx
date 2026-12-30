@@ -542,6 +542,7 @@ export default function App() {
   const trayRef = useRef<TrayIcon | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
+  const mediaElementSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const visualizerLevelsRef = useRef<number[]>(Array(7).fill(0));
   const streamStatusRef = useRef(streamStatus);
   const currentFullTrackRef = useRef(currentFullTrack);
@@ -644,17 +645,20 @@ export default function App() {
     const audio = audioRef.current;
     if (!audio || typeof AudioContext === "undefined") return;
 
-    let context: AudioContext;
     try {
-      context = new AudioContext();
-      const analyser = context.createAnalyser();
-      analyser.fftSize = 512;
-      analyser.smoothingTimeConstant = 0.78;
-      const source = context.createMediaElementSource(audio);
-      source.connect(analyser);
-      analyser.connect(context.destination);
-      audioContextRef.current = context;
-      analyserRef.current = analyser;
+      let context = audioContextRef.current;
+      if (!context) {
+        context = new AudioContext();
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 512;
+        analyser.smoothingTimeConstant = 0.78;
+        const source = audio.createMediaElementSource();
+        source.connect(analyser);
+        analyser.connect(context.destination);
+        audioContextRef.current = context;
+        analyserRef.current = analyser;
+        mediaElementSourceRef.current = source;
+      }
     } catch {
       return;
     }
@@ -715,9 +719,8 @@ export default function App() {
 
     return () => {
       window.clearInterval(timer);
-      analyserRef.current = null;
-      audioContextRef.current = null;
-      void context.close().catch(() => undefined);
+      // Keep the one-per-element MediaElementAudioSourceNode alive. React StrictMode
+      // replays effects in development and the browser forbids creating a second one.
     };
   }, []);
   useEffect(() => writeStorage("openmusic:imported-local-plays", importedLocalPlays), [importedLocalPlays]);
@@ -845,11 +848,17 @@ export default function App() {
     () => getTasteTags(tracks, { likedIds, recentIds, dislikedIds, playlistIds: playlistTrackIds }),
     [likedIds, recentIds, dislikedIds, playlistTrackIds.join("|")],
   );
+  const hasImportedWaveProfile = importedCatalogTracks.some((track) =>
+    likedIds.includes(track.id) || (importedLocalPlays[track.id] ?? 0) > 0,
+  );
+  const hasPersonalWaveProfile = tasteTags.length > 0 || hasImportedWaveProfile;
 
   const importedWaveRecommendations = useMemo(() => {
     const importedPool = importedCatalogTracks.map((track) => ({
       id: track.id,
       artist: track.artist,
+      album: track.album,
+      localPlays: track.localPlays + (importedLocalPlays[track.id] ?? 0),
       tags: [] as string[],
       moods: [] as string[],
       popularity: Math.max(0, Math.min(100, track.totalPopularity)),
@@ -857,10 +866,10 @@ export default function App() {
     }));
     return recommendTracks(
       importedPool,
-      { likedIds, recentIds, dislikedIds },
+      { likedIds, recentIds, dislikedIds, playCounts: importedLocalPlays },
       { limit: 8, rotation },
     ).map((item) => item.track.importedTrack);
-  }, [importedCatalogTracks, likedIds, recentIds, dislikedIds, rotation]);
+  }, [importedCatalogTracks, importedLocalPlays, likedIds, recentIds, dislikedIds, rotation]);
 
   const filteredTracks = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
@@ -1701,7 +1710,7 @@ export default function App() {
               <div className="wave-intro">
                 <div>
                   <h1>Моя волна</h1>
-                  <p>{tasteTags.length ? "Подстраиваем подборку под твои лайки и историю." : "Выбирай треки — волна постепенно поймёт твой вкус."}</p>
+                  <p>{hasPersonalWaveProfile ? "Подстраиваем подборку под лайки, альбомы и реальные прослушивания." : "Пока собираем твой музыкальный профиль — отмечай любимые треки и слушай их."}</p>
                 </div>
                 <button className="refresh-button" onClick={() => setRotation((value) => value + 3)}><Sparkles size={16} /> Обновить</button>
               </div>
@@ -1712,18 +1721,9 @@ export default function App() {
                 ))}
               </div>
 
-              <div className="recommendation-summary">
-                <div><Sparkles size={17} /><span>{tasteTags.length ? "Учитываем твои предпочтения" : "Подборка для знакомства"}</span></div>
-                <span>{recommendations.length} треков</span>
-              </div>
-
-              {recommendations.length
-                ? renderTrackRows(recommendations.map((item) => item.track), recommendationReasons)
-                : <div className="empty-state"><Heart size={25} /><strong>В этой подборке пока нет треков</strong><button className="text-button" onClick={() => setMood("")}>Сбросить настроение</button></div>}
-
               {importedWaveRecommendations.length > 0 && (
                 <section className="home-section imported-wave-section">
-                  <SectionHeading title="Из твоих музыкальных источников" action="Подборка по лайкам и истории" />
+                  <SectionHeading title="Твоя волна · из музыкальной библиотеки" action="Лайки, альбомы и прослушивания" />
                   <div className="imported-track-list">
                     {importedWaveRecommendations.map((track) => (
                       <article className="imported-track-card" key={track.id}>
@@ -1752,6 +1752,14 @@ export default function App() {
                   </div>
                 </section>
               )}
+
+              <div className="recommendation-summary">
+                <div><Sparkles size={17} /><span>{hasPersonalWaveProfile ? "Дополняем волну новыми открытиями" : "Подборка для знакомства"}</span></div>
+                <span>{recommendations.length} треков</span>
+              </div>
+              {recommendations.length
+                ? renderTrackRows(recommendations.map((item) => item.track), recommendationReasons)
+                : <div className="empty-state"><Heart size={25} /><strong>В этой подборке пока нет треков</strong><button className="text-button" onClick={() => setMood("")}>Сбросить настроение</button></div>}
             </>
           )}
 
