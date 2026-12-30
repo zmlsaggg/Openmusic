@@ -24,14 +24,17 @@ import {
   Link2,
   Youtube,
   ShieldCheck,
-  Sparkles,
+  Radio,
+  SlidersHorizontal,
   ThumbsDown,
   Trash2,
   Waves,
   Trophy,
   X,
 } from "lucide-react";
-import { getTasteTags, recommendTracks } from "./recommendations";
+import { useArtwork } from "./artwork";
+import { buildRadioQueue, getTasteTags, recommendTracks, type ListeningEvent } from "./recommendations";
+import { fetchLiveRadioTracks, getCachedLiveRadioTracks, type LiveRadioTrack } from "./liveCatalog";
 import {
   formatDuration,
   findBestTrackMatchForQuery,
@@ -79,7 +82,7 @@ type Track = {
   artist: string;
   album: string;
   year: number;
-  art: string;
+  artworkUrl: string;
   tags: string[];
   moods: string[];
   popularity: number;
@@ -150,9 +153,9 @@ function createEqualizerIcon(levels: number[]): Uint8Array {
     for (let y = size - 4 - height; y < size - 4; y += 1) {
       for (let x = xStart; x < xStart + barWidth; x += 1) {
         const offset = (y * size + x) * 4;
-        pixels[offset] = 201;
-        pixels[offset + 1] = 241;
-        pixels[offset + 2] = 151;
+        pixels[offset] = 32;
+        pixels[offset + 1] = 223;
+        pixels[offset + 2] = 196;
         pixels[offset + 3] = 255;
       }
     }
@@ -163,7 +166,7 @@ function createEqualizerIcon(levels: number[]): Uint8Array {
 
 const tracks: Track[] = [
   {
-    id: "teardrop", title: "Teardrop", artist: "Massive Attack", album: "Mezzanine", year: 1998, art: "violet",
+    id: "teardrop", title: "Teardrop", artist: "Massive Attack", album: "Mezzanine", year: 1998, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/0a/98/55/0a98555b-8d9d-3b46-660a-b91261557d17/00724384559953.rgb.jpg/600x600bb.jpg",
     tags: ["trip-hop", "electronic", "downtempo", "alternative"], moods: ["night", "dreamy", "melancholic"], popularity: 98,
     variants: [
       { id: "t1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "5:30", access: "Demo" },
@@ -172,7 +175,7 @@ const tracks: Track[] = [
     ],
   },
   {
-    id: "after-dark", title: "After Dark", artist: "Mr.Kitty", album: "Time", year: 2014, art: "amber",
+    id: "after-dark", title: "After Dark", artist: "Mr.Kitty", album: "Time", year: 2014, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/ce/5d/c6/ce5dc65e-6dac-bb8a-daaf-72bf77d0ba75/616450974909.png/600x600bb.jpg",
     tags: ["darkwave", "synth-pop", "electronic"], moods: ["night", "melancholic"], popularity: 96,
     variants: [
       { id: "a1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:17", access: "Demo" },
@@ -180,7 +183,7 @@ const tracks: Track[] = [
     ],
   },
   {
-    id: "not-in-love", title: "Not in Love", artist: "Crystal Castles, Robert Smith", album: "(III) · Single", year: 2010, art: "blue",
+    id: "not-in-love", title: "Not in Love", artist: "Crystal Castles, Robert Smith", album: "(III) · Single", year: 2010, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/07/56/0b/07560b7d-fcb7-974e-fc95-cd6d96458028/5400863128401_cover.jpg/600x600bb.jpg",
     tags: ["darkwave", "electronic", "indie", "synth-pop"], moods: ["night", "energetic"], popularity: 91,
     variants: [
       { id: "n1", name: "Single version", provider: "OpenMusic demo", format: "Single", duration: "3:42", access: "Demo" },
@@ -188,7 +191,7 @@ const tracks: Track[] = [
     ],
   },
   {
-    id: "enjoy", title: "Enjoy the Silence", artist: "Depeche Mode", album: "Violator", year: 1990, art: "red",
+    id: "enjoy", title: "Enjoy the Silence", artist: "Depeche Mode", album: "Violator", year: 1990, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/5c/0e/66/5c0e66c0-d383-5641-3ec0-4bdb629c49ad/886445705119.jpg/600x600bb.jpg",
     tags: ["synth-pop", "alternative", "electronic", "new wave"], moods: ["night", "dreamy"], popularity: 94,
     variants: [
       { id: "e1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "6:12", access: "Demo" },
@@ -197,72 +200,72 @@ const tracks: Track[] = [
     ],
   },
   {
-    id: "nightcall", title: "Nightcall", artist: "Kavinsky", album: "OutRun", year: 2013, art: "pink",
+    id: "nightcall", title: "Nightcall", artist: "Kavinsky", album: "OutRun", year: 2013, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/c1/2d/fe/c12dfe8f-cdf6-e179-d69a-8ec35f760266/00602537248681.rgb.jpg/600x600bb.jpg",
     tags: ["synthwave", "electronic", "synth-pop"], moods: ["night", "dreamy"], popularity: 89,
     variants: [{ id: "nc1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:18", access: "Demo" }],
   },
   {
-    id: "space-song", title: "Space Song", artist: "Beach House", album: "Depression Cherry", year: 2015, art: "lilac",
+    id: "space-song", title: "Space Song", artist: "Beach House", album: "Depression Cherry", year: 2015, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/09/e0/d5/09e0d559-0682-f0f0-5e0c-3cd11e3114fd/beachhouse_depressioncherry_2400_300.jpg/600x600bb.jpg",
     tags: ["dream-pop", "indie", "shoegaze"], moods: ["dreamy", "melancholic", "calm"], popularity: 95,
     variants: [{ id: "ss1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "5:20", access: "Demo" }],
   },
   {
-    id: "roads", title: "Roads", artist: "Portishead", album: "Dummy", year: 1994, art: "sand",
+    id: "roads", title: "Roads", artist: "Portishead", album: "Dummy", year: 1994, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/c1/71/93/c1719342-df7d-e9c5-c87c-53dae5afb289/00042282855329.rgb.jpg/600x600bb.jpg",
     tags: ["trip-hop", "downtempo", "alternative"], moods: ["melancholic", "calm", "night"], popularity: 84,
     variants: [{ id: "r1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "5:02", access: "Demo" }],
   },
   {
-    id: "little-dark-age", title: "Little Dark Age", artist: "MGMT", album: "Little Dark Age", year: 2018, art: "gold",
+    id: "little-dark-age", title: "Little Dark Age", artist: "MGMT", album: "Little Dark Age", year: 2018, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/5e/12/58/5e1258b2-fa55-279f-5116-a0c897491f51/886446696393.jpg/600x600bb.jpg",
     tags: ["indie", "synth-pop", "psych-pop"], moods: ["night", "energetic"], popularity: 92,
     variants: [{ id: "lda1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:59", access: "Demo" }],
   },
   {
-    id: "sweater-weather", title: "Sweater Weather", artist: "The Neighbourhood", album: "I Love You.", year: 2013, art: "forest",
+    id: "sweater-weather", title: "Sweater Weather", artist: "The Neighbourhood", album: "I Love You.", year: 2013, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/28/71/00/287100fb-5c31-0195-5343-e6b3625886d0/886443969834.jpg/600x600bb.jpg",
     tags: ["indie", "alternative", "indie-rock"], moods: ["dreamy", "night"], popularity: 90,
     variants: [{ id: "sw1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:00", access: "Demo" }],
   },
   {
-    id: "do-i-wanna-know", title: "Do I Wanna Know?", artist: "Arctic Monkeys", album: "AM", year: 2013, art: "mono",
+    id: "do-i-wanna-know", title: "Do I Wanna Know?", artist: "Arctic Monkeys", album: "AM", year: 2013, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/69/9c/b5/699cb5d6-115c-ff73-9d26-e57ea4350d72/887828031795.png/600x600bb.jpg",
     tags: ["indie-rock", "alternative", "rock"], moods: ["night", "energetic"], popularity: 93,
     variants: [{ id: "dw1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:32", access: "Demo" }],
   },
   {
-    id: "resonance", title: "Resonance", artist: "HOME", album: "Odyssey", year: 2014, art: "sunset",
+    id: "resonance", title: "Resonance", artist: "HOME", album: "Odyssey", year: 2014, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/7f/36/32/7f3632e6-56ab-adea-54ea-70ca2f797af4/1857340.jpg/600x600bb.jpg",
     tags: ["synthwave", "electronic", "chillwave"], moods: ["dreamy", "calm", "night"], popularity: 88,
     variants: [{ id: "re1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "3:32", access: "Demo" }],
   },
   {
-    id: "after-hours", title: "After Hours", artist: "The Weeknd", album: "After Hours", year: 2020, art: "crimson",
+    id: "after-hours", title: "After Hours", artist: "The Weeknd", album: "After Hours", year: 2020, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/6f/bc/e6/6fbce6c4-c38c-72d8-4fd0-66cfff32f679/20UMGIM12176.rgb.jpg/600x600bb.jpg",
     tags: ["alternative-r&b", "synth-pop", "electronic"], moods: ["night", "melancholic"], popularity: 97,
     variants: [{ id: "ah1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "6:01", access: "Demo" }],
   },
   {
-    id: "a-forest", title: "A Forest", artist: "The Cure", album: "Seventeen Seconds", year: 1980, art: "moss",
+    id: "a-forest", title: "A Forest", artist: "The Cure", album: "Seventeen Seconds", year: 1980, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music/95/f8/89/mzi.lzqbugyp.jpg/600x600bb.jpg",
     tags: ["post-punk", "goth-rock", "alternative"], moods: ["night", "melancholic"], popularity: 85,
     variants: [{ id: "af1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "5:55", access: "Demo" }],
   },
   {
-    id: "genesis", title: "Genesis", artist: "Grimes", album: "Visions", year: 2012, art: "ice",
+    id: "genesis", title: "Genesis", artist: "Grimes", album: "Visions", year: 2012, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/5e/07/53/5e0753c1-f3fb-e464-908f-8efc0a249b9b/652637320886.png/600x600bb.jpg",
     tags: ["electronic", "art-pop", "synth-pop"], moods: ["dreamy", "energetic"], popularity: 83,
     variants: [{ id: "g1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:15", access: "Demo" }],
   },
   {
-    id: "digital-bath", title: "Digital Bath", artist: "Deftones", album: "White Pony", year: 2000, art: "teal",
+    id: "digital-bath", title: "Digital Bath", artist: "Deftones", album: "White Pony", year: 2000, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/96/51/57/96515710-cf91-0663-6f5a-942acf6ea31b/093624919797.jpg/600x600bb.jpg",
     tags: ["alternative-metal", "shoegaze", "alternative"], moods: ["dreamy", "melancholic"], popularity: 86,
     variants: [{ id: "db1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:15", access: "Demo" }],
   },
   {
-    id: "the-perfect-girl", title: "The Perfect Girl", artist: "Mareux", album: "The Perfect Girl", year: 2021, art: "rose",
+    id: "the-perfect-girl", title: "The Perfect Girl", artist: "Mareux", album: "The Perfect Girl", year: 2021, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/c1/17/44/c11744c6-ed71-165c-071e-c9c0c205799d/054391907851.jpg/600x600bb.jpg",
     tags: ["darkwave", "post-punk", "synth-pop"], moods: ["night", "melancholic"], popularity: 87,
     variants: [{ id: "pg1", name: "Single version", provider: "OpenMusic demo", format: "Single", duration: "3:14", access: "Demo" }],
   },
   {
-    id: "505", title: "505", artist: "Arctic Monkeys", album: "Favourite Worst Nightmare", year: 2007, art: "plum",
+    id: "505", title: "505", artist: "Arctic Monkeys", album: "Favourite Worst Nightmare", year: 2007, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/82/90/14/829014ad-a301-62ab-bee6-f4cca4457411/mzi.hozudery.jpg/600x600bb.jpg",
     tags: ["indie-rock", "alternative", "indie"], moods: ["melancholic", "energetic"], popularity: 92,
     variants: [{ id: "505a", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "4:13", access: "Demo" }],
   },
   {
-    id: "sunsetz", title: "Sunsetz", artist: "Cigarettes After Sex", album: "Cigarettes After Sex", year: 2017, art: "cloud",
+    id: "sunsetz", title: "Sunsetz", artist: "Cigarettes After Sex", album: "Cigarettes After Sex", year: 2017, artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/b3/5e/0f/b35e0fbe-2370-fc48-0f0c-977525e93bf2/720841214601_Cover.jpg/600x600bb.jpg",
     tags: ["dream-pop", "indie", "ambient-pop"], moods: ["dreamy", "calm", "melancholic"], popularity: 89,
     variants: [{ id: "sz1", name: "Album version", provider: "OpenMusic demo", format: "Original", duration: "3:35", access: "Demo" }],
   },
@@ -337,12 +340,40 @@ function writeStorage(key: string, value: unknown) {
 }
 
 function CoverArt({ track, className = "" }: { track: Track; className?: string }) {
+  return <RemoteCover artist={track.artist} title={track.title} album={track.album} knownUrl={track.artworkUrl} className={className} />;
+}
+
+function RemoteCover({
+  artist,
+  title,
+  album = "",
+  knownUrl,
+  className = "",
+}: {
+  artist: string;
+  title: string;
+  album?: string;
+  knownUrl?: string;
+  className?: string;
+}) {
+  const artwork = useArtwork(artist, title, album, knownUrl);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => setFailed(false), [artwork.url]);
+
   return (
-    <div className={"album-art art-" + track.art + (className ? " " + className : "")} aria-hidden="true">
-      <span className="art-shape art-shape-one" />
-      <span className="art-shape art-shape-two" />
-      <span className="art-grain" />
-      <span className="art-mark">{track.artist.split(/[ ,]/)[0].slice(0, 2).toUpperCase()}</span>
+    <div className={"album-art" + (className ? " " + className : "")}>
+      {artwork.url && !failed
+        ? <img
+            src={artwork.url}
+            alt=""
+            loading="lazy"
+            onError={() => {
+              setFailed(true);
+              artwork.onError();
+            }}
+          />
+        : <span className="art-fallback"><AudioLines size={18} /></span>}
     </div>
   );
 }
@@ -352,6 +383,7 @@ type TrackRowProps = {
   selected: boolean;
   liked: boolean;
   reason?: string;
+  badge?: string;
   onSelect: (track: Track, variant: Variant) => void;
   onLike: (trackId: string) => void;
   onDislike: (trackId: string) => void;
@@ -359,7 +391,7 @@ type TrackRowProps = {
   onRemove?: (trackId: string) => void;
 };
 
-function TrackRow({ track, selected, liked, reason, onSelect, onLike, onDislike, onAdd, onRemove }: TrackRowProps) {
+function TrackRow({ track, selected, liked, reason, badge, onSelect, onLike, onDislike, onAdd, onRemove }: TrackRowProps) {
   const variant = track.variants[0];
 
   return (
@@ -369,7 +401,7 @@ function TrackRow({ track, selected, liked, reason, onSelect, onLike, onDislike,
       </button>
       <div className="row-info">
         <button className="row-title" onClick={() => onSelect(track, variant)}>{track.title}</button>
-        <span>{track.artist}</span>
+        <span>{track.artist}{badge ? "  " : ""}{badge && <i className="live-pill">{badge}</i>}</span>
         {reason && <small>{reason}</small>}
       </div>
       <span className="row-album">{track.album}</span>
@@ -552,6 +584,10 @@ export default function App() {
   );
   const [chartRevision, setChartRevision] = useState(0);
   const [chartSnapshot, setChartSnapshot] = useState<FanChartSnapshot>(() => loadLocalFanChart());
+  const [radioMode, setRadioMode] = useState<"wave" | "radio">("wave");
+  const [radioEvents, setRadioEvents] = useState<ListeningEvent[]>(() => readStorage("openmusic:radio-events", []));
+  const [liveTracks, setLiveTracks] = useState<LiveRadioTrack[]>(() => getCachedLiveRadioTracks());
+  const [radioSeedId, setRadioSeedId] = useState<string>(tracks[0].id);
 
   useEffect(() => {
     const syncRoute = () => setRoute(readRoute());
@@ -573,6 +609,13 @@ export default function App() {
   useEffect(() => writeStorage("openmusic:profile-name", profileName.trim() || "Гость"), [profileName]);
   useEffect(() => writeStorage("openmusic:volume", volumePercent), [volumePercent]);
   useEffect(() => writeStorage("openmusic:imported-collections", importedCollections), [importedCollections]);
+  useEffect(() => writeStorage("openmusic:radio-events", radioEvents), [radioEvents]);
+  useEffect(() => {
+    if (route.page !== "wave" && route.page !== "discover") return;
+    void fetchLiveRadioTracks().then((loaded) => {
+      if (loaded.length) setLiveTracks(loaded);
+    });
+  }, [route.page]);
   useEffect(() => { streamStatusRef.current = streamStatus; }, [streamStatus]);
   useEffect(() => { currentFullTrackRef.current = currentFullTrack; }, [currentFullTrack]);
   useEffect(() => {
@@ -835,23 +878,81 @@ export default function App() {
   const playlistTrackIds = playlists.flatMap((playlist) => playlist.trackIds);
   const playlistTracks = (currentPlaylist?.trackIds ?? []).map((id) => tracks.find((track) => track.id === id)).filter((track): track is Track => Boolean(track));
 
-  const recommendations = useMemo(
-    () => recommendTracks(
-      tracks,
-      { likedIds, recentIds, dislikedIds, playlistIds: playlistTrackIds },
-      { mood, limit: 18, rotation },
-    ),
-    [likedIds, recentIds, dislikedIds, playlistTrackIds.join("|"), mood, rotation],
+  const liveTrackById = useMemo(() => new Map(liveTracks.map((item) => [item.id, item])), [liveTracks]);
+
+  const liveDemoTracks: Track[] = useMemo(() => liveTracks.map((item) => ({
+    id: item.id,
+    title: item.title ?? item.fullTrack.title,
+    artist: item.artist,
+    album: "",
+    year: item.year ?? new Date().getFullYear(),
+    artworkUrl: item.artworkUrl ?? item.fullTrack.artworkUrl ?? "",
+    tags: item.tags,
+    moods: item.moods,
+    popularity: item.popularity,
+    variants: [{
+      id: item.id + ":full",
+      name: "Trending · полная версия",
+      provider: item.sourceLabel,
+      format: "Full",
+      duration: formatDuration(item.fullTrack.durationMs),
+      access: "External",
+    }],
+  })), [liveTracks]);
+
+  const waveCatalogue = useMemo(() => [...tracks, ...liveDemoTracks], [liveDemoTracks]);
+  const waveCandidates = useMemo(
+    () => waveCatalogue.map((track) => ({
+      id: track.id,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      tags: track.tags,
+      moods: track.moods,
+      popularity: track.popularity,
+      year: track.year,
+      artworkUrl: track.artworkUrl,
+    })),
+    [waveCatalogue],
   );
 
+  const waveSignals = useMemo(() => ({
+    likedIds,
+    recentIds,
+    dislikedIds,
+    playlistIds: playlistTrackIds,
+    playCounts: importedLocalPlays,
+    playlistMemberships: playlists.map((playlist) => playlist.trackIds),
+    events: radioEvents,
+  }), [likedIds, recentIds, dislikedIds, playlistTrackIds.join("|"), importedLocalPlays, playlists, radioEvents]);
+
+  const recommendations = useMemo(() => {
+    const seed = waveCatalogue.some((track) => track.id === radioSeedId) ? radioSeedId : selectedTrack.id;
+    if (radioMode === "radio") {
+      return buildRadioQueue(waveCandidates, waveSignals, {
+        mood,
+        limit: 18,
+        rotation,
+        seedTrackId: seed,
+      });
+    }
+    return recommendTracks(waveCandidates, waveSignals, {
+      mood,
+      limit: 18,
+      rotation,
+      mode: "wave",
+      seedTrackId: seed,
+    });
+  }, [waveCandidates, waveSignals, waveCatalogue, radioMode, radioSeedId, selectedTrack.id, mood, rotation]);
+
   const tasteTags = useMemo(
-    () => getTasteTags(tracks, { likedIds, recentIds, dislikedIds, playlistIds: playlistTrackIds }),
-    [likedIds, recentIds, dislikedIds, playlistTrackIds.join("|")],
+    () => getTasteTags(waveCandidates, waveSignals),
+    [waveCandidates, waveSignals],
   );
   const hasImportedWaveProfile = importedCatalogTracks.some((track) =>
     likedIds.includes(track.id) || track.localPlays > 0 || (importedLocalPlays[track.id] ?? 0) > 0,
   );
-  const hasPersonalWaveProfile = tasteTags.length > 0 || hasImportedWaveProfile;
+  const hasPersonalWaveProfile = tasteTags.length > 0 || hasImportedWaveProfile || radioEvents.length > 0;
 
   const importedWaveRecommendations = useMemo(() => {
     const importedPool = importedCatalogTracks.map((track) => ({
@@ -866,10 +967,10 @@ export default function App() {
     }));
     return recommendTracks(
       importedPool,
-      { likedIds, recentIds, dislikedIds, playCounts: importedLocalPlays },
-      { limit: 8, rotation },
+      { ...waveSignals, playCounts: importedLocalPlays },
+      { limit: 8, rotation, mode: "wave" },
     ).map((item) => item.track.importedTrack);
-  }, [importedCatalogTracks, importedLocalPlays, likedIds, recentIds, dislikedIds, rotation]);
+  }, [importedCatalogTracks, importedLocalPlays, waveSignals, rotation]);
 
   const filteredTracks = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
@@ -1057,7 +1158,20 @@ export default function App() {
   }
 
   function selectDemoTrack(track: Track) {
+    if (currentFullTrack && playbackDuration > 0 && playbackTime / playbackDuration < 0.72) {
+      recordListeningEvent(selectedTrack.id, "skip", playbackTime / playbackDuration);
+    }
     audioRef.current?.pause();
+    setRadioSeedId(track.id);
+    recordListeningEvent(track.id, "play");
+    const live = liveTrackById.get(track.id);
+    if (live) {
+      setSelectedTrackId(track.id);
+      setSelectedVariantId(track.variants[0].id);
+      setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 40));
+      void playFullTrack(live.fullTrack, [live.fullTrack]);
+      return;
+    }
     const term = track.artist + " " + track.title;
     setSelectedTrackId(track.id);
     setSelectedVariantId(track.variants[0].id);
@@ -1254,6 +1368,7 @@ export default function App() {
   }
 
   async function playImportedTrack(track: ImportedTrack) {
+    recordListeningEvent(track.id, "play");
     setResolvingImportedId(track.id);
     setStreamStatus("connecting");
     setStreamMessage("Ищем доступную версию: " + track.title);
@@ -1390,11 +1505,17 @@ export default function App() {
     selectDemoTrack(track);
   }
 
+  function recordListeningEvent(trackId: string, type: ListeningEvent["type"], positionRatio?: number) {
+    if (!trackId) return;
+    setRadioEvents((current) => [...current, { trackId, type, at: Date.now(), positionRatio }].slice(-400));
+  }
+
   function toggleLike(trackId: string) {
     const track = tracks.find((item) => item.id === trackId);
     const shouldLike = !likedIds.includes(trackId);
     setLikedIds((items) => shouldLike ? [trackId, ...items] : items.filter((id) => id !== trackId));
     setDislikedIds((items) => items.filter((id) => id !== trackId));
+    recordListeningEvent(trackId, shouldLike ? "like" : "unlike");
     if (track) {
       void recordFanChartEvent(track, shouldLike ? "like" : "unlike").finally(() => setChartRevision((value) => value + 1));
     }
@@ -1403,6 +1524,7 @@ export default function App() {
   function dislikeTrack(trackId: string) {
     setDislikedIds((items) => items.includes(trackId) ? items : [trackId, ...items]);
     setLikedIds((items) => items.filter((id) => id !== trackId));
+    recordListeningEvent(trackId, "dislike");
   }
 
   function addToQueue(track: Track, variant: Variant) {
@@ -1431,6 +1553,7 @@ export default function App() {
       ...playlist,
       trackIds: playlist.trackIds.includes(trackId) ? playlist.trackIds : [...playlist.trackIds, trackId],
     }));
+    recordListeningEvent(trackId, "playlist");
   }
 
   function removeTrackFromPlaylist(trackId: string) {
@@ -1461,6 +1584,7 @@ export default function App() {
             selected={selectedTrack.id === track.id}
             liked={likedIds.includes(track.id)}
             reason={reasons?.get(track.id)}
+            badge={liveTrackById.has(track.id) ? "LIVE" : undefined}
             onSelect={selectTrack}
             onLike={toggleLike}
             onDislike={dislikeTrack}
@@ -1501,13 +1625,18 @@ export default function App() {
           <div className="empty-state"><ListMusic size={27} /><strong>Создайте первый плейлист</strong></div>
         ) : (
           <div className="playlist-grid">
-            {playlists.map((playlist, index) => (
-              <a className={"playlist-card playlist-art-" + (index % 4)} href={"#/playlist/" + encodeURIComponent(playlist.id)} key={playlist.id}>
-                <div className="playlist-card-art"><ListMusic size={26} /></div>
-                <div><strong>{playlist.name}</strong><span>{playlist.trackIds.length} треков</span></div>
-                <ArrowRight size={16} />
-              </a>
-            ))}
+            {playlists.map((playlist) => {
+              const firstTrack = playlist.trackIds.map((id) => waveCatalogue.find((item) => item.id === id)).find(Boolean);
+              return (
+                <a className="playlist-card" href={"#/playlist/" + encodeURIComponent(playlist.id)} key={playlist.id}>
+                  <div className="playlist-card-art">
+                    {firstTrack?.artworkUrl ? <img src={firstTrack.artworkUrl} alt="" loading="lazy" /> : <ListMusic size={24} />}
+                  </div>
+                  <div><strong>{playlist.name}</strong><span>{playlist.trackIds.length} треков</span></div>
+                  <ArrowRight size={16} />
+                </a>
+              );
+            })}
           </div>
         )}
       </>
@@ -1515,8 +1644,11 @@ export default function App() {
   }
 
   const recommendationReasons = new Map(recommendations.map((item) => [item.track.id, item.reason]));
-  const quickPicks = recommendations.slice(0, 6).map((item) => item.track);
-  const moodPicks = tracks.filter((track) => mood ? track.moods.includes(mood) : track.moods.includes("night")).slice(0, 8);
+  const recommendedTracks = recommendations
+    .map((item) => waveCatalogue.find((track) => track.id === item.track.id))
+    .filter((track): track is Track => Boolean(track));
+  const quickPicks = recommendedTracks.slice(0, 6);
+  const moodPicks = recommendedTracks.filter((track) => track.id !== radioSeedId).slice(0, 8);
 
   return (
     <div className="app-shell">
@@ -1557,7 +1689,7 @@ export default function App() {
         <div className="sidebar-bottom">
           {tasteTags.length > 0 && (
             <div className="taste-card">
-              <div className="taste-card-head"><Sparkles size={14} /> ВАШ ВКУС</div>
+              <div className="taste-card-head"><SlidersHorizontal size={14} /> ВАШ ВКУС</div>
               <div className="taste-tags">{tasteTags.slice(0, 3).map((tag) => <span key={tag}>{tag}</span>)}</div>
             </div>
           )}
@@ -1633,19 +1765,16 @@ export default function App() {
                   </div>
                 </div>
                 <div className="hero-art" aria-hidden="true">
-                  <div className="hero-sun" />
-                  <div className="hero-orbit hero-orbit-a" />
-                  <div className="hero-orbit hero-orbit-b" />
-                  <div className="hero-disc"><AudioLines size={39} /></div>
+                  {quickPicks.slice(0, 4).map((track) => (
+                    <img className="hero-art-cover" key={track.id} src={track.artworkUrl} alt="" loading="eager" />
+                  ))}
                 </div>
               </section>
 
               {chartSnapshot.entries[0] && (
                 <section className="fan-chart-feature">
                   <div className="fan-chart-feature-cover">
-                    {chartSnapshot.entries[0].artworkUrl
-                      ? <img src={chartSnapshot.entries[0].artworkUrl} alt="" />
-                      : <AudioLines size={34} />}
+                    <RemoteCover artist={chartSnapshot.entries[0].artist} title={chartSnapshot.entries[0].title} knownUrl={chartSnapshot.entries[0].artworkUrl} />
                   </div>
                   <div className="fan-chart-feature-copy">
                     <span><Trophy size={13} /> ЛИДЕР МЕСЯЦА</span>
@@ -1671,9 +1800,9 @@ export default function App() {
               <section className="home-section">
                 <SectionHeading title="Выбери настроение" />
                 <div className="mood-grid">
-                  {moodFilters.slice(1).map((item, index) => (
+                  {moodFilters.slice(1).map((item) => (
                     <button
-                      className={"mood-card mood-card-" + index + (mood === item.id ? " active" : "")}
+                      className={"mood-card" + (mood === item.id ? " active" : "")}
                       key={item.id}
                       onClick={() => { setMood(item.id); window.location.hash = "#/wave"; }}
                     >
@@ -1709,10 +1838,36 @@ export default function App() {
             <>
               <div className="wave-intro">
                 <div>
-                  <h1>Моя волна</h1>
-                  <p>{hasPersonalWaveProfile ? "Подстраиваем подборку под лайки, альбомы и реальные прослушивания." : "Пока собираем твой музыкальный профиль — отмечай любимые треки и слушай их."}</p>
+                  <h1>{radioMode === "radio" ? "Радио" : "Моя волна"}</h1>
+                  <p>{hasPersonalWaveProfile
+                    ? "Алгоритм учитывает лайки, прослушивания, пропуски, плейлисты и похожесть треков — без случайной выдачи."
+                    : "Подборка начнётся с популярных треков и быстро подстроится под твои лайки, прослушивания и пропуски."}</p>
                 </div>
-                <button className="refresh-button" onClick={() => setRotation((value) => value + 3)}><Sparkles size={16} /> Обновить</button>
+                <div className="wave-controls">
+                  <div className="mode-switch" role="group" aria-label="Режим подборки">
+                    <button className={radioMode === "wave" ? "active" : ""} onClick={() => setRadioMode("wave")}>Волна</button>
+                    <button className={radioMode === "radio" ? "active" : ""} onClick={() => setRadioMode("radio")}>Радио</button>
+                  </div>
+                  <button className="refresh-button" onClick={() => setRotation((value) => value + 3)}><SlidersHorizontal size={15} /> Перестроить</button>
+                </div>
+              </div>
+
+              <div className="radio-status">
+                <div>
+                  <Radio size={14} style={{ verticalAlign: "middle", color: "var(--accent)", marginRight: 7 }} />
+                  <strong>{radioMode === "radio" ? "Непрерывная цепочка от трека: " : "Опорный трек: "}</strong>
+                  {waveCatalogue.find((item) => item.id === radioSeedId)?.title ?? selectedTrack.title}
+                  <span> · {liveTracks.length ? liveTracks.length + " живых треков в пуле" : "только каталог, живой пул загружается"}</span>
+                </div>
+                <div className="radio-status-actions">
+                  <button className="primary-button" onClick={() => {
+                    const next = recommendedTracks.find((track) => track.id !== radioSeedId);
+                    if (next) {
+                      setRadioSeedId(next.id);
+                      selectTrack(next, next.variants[0]);
+                    }
+                  }}><Play size={14} fill="currentColor" /> {radioMode === "radio" ? "Следующий в эфире" : "Запустить отсюда"}</button>
+                </div>
               </div>
 
               <div className="mood-filter-row">
@@ -1728,9 +1883,7 @@ export default function App() {
                     {importedWaveRecommendations.map((track) => (
                       <article className="imported-track-card" key={track.id}>
                         <div className="imported-track-main">
-                          {track.artworkUrl
-                            ? <img className="imported-track-cover" src={track.artworkUrl} alt="" loading="lazy" />
-                            : <div className="imported-track-cover imported-track-cover-empty"><AudioLines size={22} /></div>}
+                          <RemoteCover artist={track.artist} title={track.title} album={track.album ?? ""} knownUrl={track.artworkUrl} className="imported-track-cover" />
                           <div className="imported-track-copy">
                             <strong>{track.title}</strong>
                             <span>{track.artist}{track.album ? " · " + track.album : ""}</span>
@@ -1754,11 +1907,11 @@ export default function App() {
               )}
 
               <div className="recommendation-summary">
-                <div><Sparkles size={17} /><span>{hasPersonalWaveProfile ? "Дополняем волну новыми открытиями" : "Подборка для знакомства"}</span></div>
-                <span>{recommendations.length} треков</span>
+                <div><SlidersHorizontal size={16} /><span>{hasPersonalWaveProfile ? "Ранжировано по твоему профилю + свежий пул" : "Подборка для знакомства"}</span></div>
+                <span>{recommendedTracks.length} треков</span>
               </div>
-              {recommendations.length
-                ? renderTrackRows(recommendations.map((item) => item.track), recommendationReasons)
+              {recommendedTracks.length
+                ? renderTrackRows(recommendedTracks, recommendationReasons)
                 : <div className="empty-state"><Heart size={25} /><strong>В этой подборке пока нет треков</strong><button className="text-button" onClick={() => setMood("")}>Сбросить настроение</button></div>}
             </>
           )}
@@ -2053,9 +2206,7 @@ export default function App() {
                       return (
                         <article className="imported-track-card" key={track.id}>
                           <div className="imported-track-main">
-                            {track.artworkUrl
-                              ? <img className="imported-track-cover" src={track.artworkUrl} alt="" loading="lazy" />
-                              : <div className="imported-track-cover imported-track-cover-empty"><AudioLines size={22} /></div>}
+                            <RemoteCover artist={track.artist} title={track.title} album={track.album ?? ""} knownUrl={track.artworkUrl} className="imported-track-cover" />
                             <div className="imported-track-copy">
                               <strong>{track.title}</strong>
                               <span>{track.artist}{track.album ? " · " + track.album : ""}</span>
@@ -2108,9 +2259,7 @@ export default function App() {
                   {selectedImportedArtist.tracks.map((track) => (
                     <article className="imported-track-card" key={track.id}>
                       <div className="imported-track-main">
-                        {track.artworkUrl
-                          ? <img className="imported-track-cover" src={track.artworkUrl} alt="" loading="lazy" />
-                          : <div className="imported-track-cover imported-track-cover-empty"><AudioLines size={22} /></div>}
+                        <RemoteCover artist={track.artist} title={track.title} album={track.album ?? ""} knownUrl={track.artworkUrl} className="imported-track-cover" />
                         <div className="imported-track-copy">
                           <strong>{track.title}</strong><span>{track.artist}</span>
                           <small>{track.sources.map((source) => source.label).join(" · ")}</small>
@@ -2147,6 +2296,22 @@ export default function App() {
                   <input value={profileName} onChange={(event) => setProfileName(event.target.value)} placeholder="Как тебя показывать?" maxLength={32} />
                 </label>
                 <p className="settings-note">Имя, лайки, история и плейлисты хранятся локально в этом приложении. Учётная запись OpenMusic и синхронизация между устройствами пока не реализованы.</p>
+              </section>
+
+              <section className="settings-panel rec-settings-panel">
+                <div className="settings-panel-title"><SlidersHorizontal size={18} /><div><strong>Алгоритм рекомендаций</strong><span>Волна и радио считают оценки из реальных прослушиваний</span></div></div>
+                <div className="rec-metrics">
+                  <div><strong>{radioEvents.length}</strong><span>событий прослушивания</span></div>
+                  <div><strong>{tasteTags.length}</strong><span>тегов в профиле вкуса</span></div>
+                  <div><strong>{liveTracks.length}</strong><span>живых треков в пуле</span></div>
+                </div>
+                <p className="settings-note">
+                  Учитываются лайки, добавления в плейлисты, завершённые прослушивания, запуски, пропуски и дизлайки с затуханием за 24 дня, похожесть по тегам, настроению, жанру, артисту, альбому, эпохе и темпу, k-ближайшие соседи по вкусу, совместные появления в плейлистах и MMR-разнообразие.
+                </p>
+                <div className="import-actions">
+                  <button className="manage-sources-link" onClick={() => setRadioEvents([])} disabled={!radioEvents.length}>Сбросить историю рекомендаций</button>
+                  <button className="manage-sources-link" onClick={() => setRotation((value) => value + 3)}>Перестроить волну</button>
+                </div>
               </section>
 
               <section className="settings-panel">
@@ -2328,7 +2493,10 @@ export default function App() {
           const duration = event.currentTarget.duration;
           setPlaybackDuration(Number.isFinite(duration) ? duration : (currentFullTrack?.durationMs ?? 0) / 1000);
         }}
-        onEnded={() => setStreamStatus("paused")}
+        onEnded={() => {
+          setStreamStatus("paused");
+          recordListeningEvent(selectedTrack.id, "finish", 1);
+        }}
         onError={() => {
           if (streamStatus !== "playing" || !currentFullTrack || (currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio")) return;
           const failedProvider = currentFullTrack.providerId;
