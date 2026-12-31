@@ -64,6 +64,7 @@ import {
   filterAutoPlayableResults,
 } from "./providers";
 import { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
+import { resolvePlayableSource } from "./playbackResolve";
 import { CATALOG_SEARCH_SOURCES, DEFAULT_ENABLED_CATALOG_SOURCE_IDS, searchCatalogNetwork } from "./catalog/CatalogNetworkSearch";
 import { catalogAudioModeLabel } from "./catalog/siteAdapters";
 import { PopularityEngine } from "./catalog/PopularityEngine";
@@ -642,6 +643,7 @@ export default function App() {
   const [chartFeedLoading, setChartFeedLoading] = useState(false);
   const [openMusicChart, setOpenMusicChart] = useState(false);
   const wavePlayRef = useRef(false);
+  const waveRunRef = useRef(0);
   const playbackWatchRef = useRef<{ trackId: string; startedAt: number; maxSeconds: number; recorded: boolean } | null>(null);
 
   useEffect(() => {
@@ -1328,11 +1330,12 @@ export default function App() {
     window.location.hash = "#/search";
   }
 
+  /** Returns true when playback actually started (used by the wave to skip). */
   async function playFullTrack(
     track: FullTrackResult,
     availableResults: FullTrackResult[] = providerResults.tracks,
     excludedProviders: MusicSourceId[] = [],
-  ) {
+  ): Promise<boolean> {
     if (track.playbackKind === "youtube" && track.youtubeVideoId) {
       audioRef.current?.pause();
       setSoundCloudTrack(null);
@@ -1345,23 +1348,38 @@ export default function App() {
       setStreamStatus("playing");
       setStreamMessage("Официальный YouTube-плеер · полная версия");
       recordChartView(track);
-      return;
+      return true;
     }
 
     if (track.playbackKind === "site") {
-      // Catalogue pages almost always send X-Frame-Options/CSP frame-ancestors,
-      // so embedding them produced an empty player. Offer the page itself.
+      // The catalogue only offered a page. Resolve the same song into a
+      // full-length stream that our own player can run; the page stays as the
+      // last resort and is shown only when nothing playable exists.
+      const catalogueLabel = track.providerName;
       audioRef.current?.pause();
       setYoutubeTrack(null);
       setSoundCloudTrack(null);
+      setCatalogSiteTrack(null);
+      setStreamStatus("connecting");
+      setStreamMessage("Ищем воспроизводимую версию: " + track.title);
+
+      const resolution = await resolvePlayableSource(track.artist, track.title);
+      if (resolution.track) {
+        const pool = resolution.results?.tracks ?? [resolution.track];
+        if (resolution.results) setProviderResults(resolution.results);
+        const started = await playFullTrack(resolution.track, pool, excludedProviders);
+        if (started) setStreamMessage(resolution.track.providerName + " · из каталога " + catalogueLabel);
+        return started;
+      }
+
       setCatalogSiteTrack(track);
       setCurrentFullTrack(track);
       setPlaybackTime(0);
       setPlaybackDuration(track.durationMs / 1000);
       setStreamStatus("error");
-      setStreamMessage("Трек звучит только на сайте-источнике — встроить его плеер нельзя. Открой страницу трека.");
+      setStreamMessage("Полного потока у источников нет — открой страницу трека.");
       recordChartView(track);
-      return;
+      return false;
     }
 
     if (track.playbackKind === "soundcloud") {
@@ -1375,7 +1393,7 @@ export default function App() {
       setStreamStatus("playing");
       setStreamMessage("Официальный SoundCloud-плеер · full track");
       recordChartView(track);
-      return;
+      return true;
     }
 
     setYoutubeTrack(null);
@@ -1464,7 +1482,7 @@ export default function App() {
         setStreamStatus("playing");
         setStreamMessage(candidate.providerName + " · полный трек");
         recordChartView(candidate);
-        return;
+        return true;
       } catch (error) {
         const blockedByPolicy = error instanceof DOMException && error.name === "NotAllowedError";
         if ((candidate.playbackKind ?? "audio") === "audio" && !blockedByPolicy) markAudioDead(candidate.streamUrl);
@@ -1474,6 +1492,14 @@ export default function App() {
 
     setStreamStatus("error");
     setStreamMessage("Не удалось подключиться к источникам: " + lastError);
+    return false;
+  }
+
+  /** Explicit listener choice: leave the wave and play exactly this result. */
+  function playUserTrack(track: FullTrackResult, results?: FullTrackResult[]) {
+    wavePlayRef.current = false;
+    waveRunRef.current += 1;
+    void playFullTrack(track, results);
   }
 
   /**
@@ -1503,7 +1529,13 @@ export default function App() {
     playbackWatchRef.current = { trackId, startedAt: Date.now(), maxSeconds: 0, recorded: false };
   }
 
-  function selectDemoTrack(track: Track) {
+  /**
+   * Play a catalogue/recommendation track. Playback never navigates: the search
+   * page keeps whatever the listener typed, and the wave stays on the wave.
+   */
+  async function selectDemoTrack(track: Track) {
+    wavePlayRef.current = false;
+    waveRunRef.current += 1;
     finalizePlaybackSignal();
     audioRef.current?.pause();
     setRadioSeedId(track.id);
@@ -1516,32 +1548,32 @@ export default function App() {
       void playFullTrack(live.fullTrack, [live.fullTrack]);
       return;
     }
-    const term = track.artist + " " + track.title;
+
+    const chartEntry = chartTrackById.get(track.id);
+    const term = chartEntry ? chartEntry.artist + " " + chartEntry.title : track.artist + " " + track.title;
     setSelectedTrackId(track.id);
-    setSelectedVariantId(track.variants[0].id);
+    setSelectedVariantId(track.variants[0]?.id ?? "");
     setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 40));
     setYoutubeTrack(null);
     setSoundCloudTrack(null);
     setCatalogSiteTrack(null);
     setStreamStatus("connecting");
     setStreamMessage("Ищем полную версию: " + track.title);
-    window.location.hash = "#/search";
 
-    if (query.trim() === term) {
-      void searchFullTrackSources(term).then((result) => {
-        setProviderResults(result);
-        const candidate = findBestTrackMatchForQuery(term, filterAutoPlayableResults(result.tracks));
-        if (candidate) {
-          void playFullTrack(candidate, result.tracks);
-        } else {
-          setStreamStatus("error");
-          setStreamMessage("Полная версия не найдена. Подключи YouTube или свой сервер в профиле.");
-        }
-      });
-    } else {
-      autoPlayQueryRef.current = term;
-      setQuery(term);
+    try {
+      const result = await searchFullTrackSources(term);
+      setProviderResults(result);
+      const candidate = findBestTrackMatchForQuery(term, filterAutoPlayableResults(result.tracks));
+      if (candidate) {
+        await playFullTrack(candidate, result.tracks);
+        return;
+      }
+    } catch {
+      // Fall through to the message below.
     }
+
+    setStreamStatus("error");
+    setStreamMessage("Полной записи не нашлось. Подключи YouTube или свой сервер в профиле.");
   }
 
   function addFullTrackToQueue(track: FullTrackResult) {
@@ -1712,6 +1744,8 @@ export default function App() {
   }
 
   async function playImportedTrack(track: ImportedTrack) {
+    wavePlayRef.current = false;
+    waveRunRef.current += 1;
     recordListeningEvent(track.id, "play");
     setResolvingImportedId(track.id);
     setStreamStatus("connecting");
@@ -1861,6 +1895,8 @@ export default function App() {
    */
   async function playChartEntryTrack(entry: ChartEntry) {
     const trackId = "chart:" + entry.source + ":" + entry.id;
+    wavePlayRef.current = false;
+    waveRunRef.current += 1;
     finalizePlaybackSignal();
     audioRef.current?.pause();
     setSelectedTrackId(trackId);
@@ -1896,9 +1932,80 @@ export default function App() {
     );
   }
 
+  /**
+   * Wave playback works like a radio: a candidate is checked against the
+   * providers *before* it reaches the player. If no full-length stream exists,
+   * the wave silently moves to the next track, so the listener never sees a
+   * skipped track or an empty player.
+   */
+  async function playWaveFrom(startId: string) {
+    const pool = [...recommendedTracks];
+    if (!pool.length) return false;
+
+    const startIndex = Math.max(0, pool.findIndex((track) => track.id === startId));
+    const ordered = [...pool.slice(startIndex), ...pool.slice(0, startIndex)];
+    const attempts = Math.min(ordered.length, 8);
+    const runId = ++waveRunRef.current;
+
+    for (let index = 0; index < attempts; index += 1) {
+      if (!wavePlayRef.current || runId !== waveRunRef.current) return false;
+      const track = ordered[index];
+      if (!track) continue;
+
+      const live = liveTrackById.get(track.id);
+      if (live) {
+        setRadioSeedId(track.id);
+        setSelectedTrackId(track.id);
+        setSelectedVariantId(track.variants[0]?.id ?? "");
+        setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 40));
+        recordListeningEvent(track.id, "play");
+        if (await playFullTrack(live.fullTrack, [live.fullTrack])) return true;
+        continue;
+      }
+
+      const chartEntry = chartTrackById.get(track.id);
+      const artist = chartEntry?.artist ?? track.artist;
+      const title = chartEntry?.title ?? track.title;
+      const resolution = await resolvePlayableSource(artist, title);
+      if (!wavePlayRef.current || runId !== waveRunRef.current) return false;
+      if (!resolution.track) continue;
+
+      // Only now does the track reach the player.
+      if (wavePlayRef.current && runId === waveRunRef.current) {
+        finalizePlaybackSignal();
+        setRadioSeedId(track.id);
+        setSelectedTrackId(track.id);
+        setSelectedVariantId(track.variants[0]?.id ?? "");
+        setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 40));
+        recordListeningEvent(track.id, "play");
+        if (resolution.results) setProviderResults(resolution.results);
+        const started = await playFullTrack(resolution.track, resolution.results?.tracks ?? [resolution.track]);
+        if (started) {
+          setStreamMessage(resolution.track.providerName + " · волна");
+          // Warm the next candidate while this one plays: the transition stays instant.
+          const upcoming = ordered.slice(index + 1).find((candidate) => candidate.id !== track.id);
+          if (upcoming) {
+            const upcomingChart = chartTrackById.get(upcoming.id);
+            void resolvePlayableSource(
+              upcomingChart?.artist ?? upcoming.artist,
+              upcomingChart?.title ?? upcoming.title,
+            );
+          }
+          return true;
+        }
+      }
+    }
+
+    if (runId === waveRunRef.current && wavePlayRef.current) {
+      setStreamStatus("error");
+      setStreamMessage("Волна не нашла полных потоков. Добавь ключ YouTube в профиле — тогда в волну пойдёт почти всё.");
+    }
+    return false;
+  }
+
   function playWaveTrack(track: Track) {
     wavePlayRef.current = true;
-    selectTrack(track, track.variants[0]);
+    void playWaveFrom(track.id);
   }
 
   function startWavePlayback() {
@@ -1906,16 +2013,20 @@ export default function App() {
       togglePlayback();
       return;
     }
+    if (streamStatus === "paused" && currentFullTrack) {
+      togglePlayback();
+      return;
+    }
     wavePlayRef.current = true;
     const next = recommendedTracks.find((track) => track.id !== selectedTrackId) ?? recommendedTracks[0];
-    if (next) selectTrack(next, next.variants[0]);
+    if (next) void playWaveFrom(next.id);
   }
 
   function playNextWaveTrack() {
     const next = recommendedTracks.find((track) => track.id !== selectedTrackId);
     if (!next) return false;
     wavePlayRef.current = true;
-    selectTrack(next, next.variants[0]);
+    void playWaveFrom(next.id);
     return true;
   }
 
@@ -2450,7 +2561,7 @@ export default function App() {
                         key={track.providerId + ":" + track.id}
                         track={track}
                         active={currentFullTrack?.providerId === track.providerId && currentFullTrack.id === track.id}
-                        onPlay={(item) => { void playFullTrack(item); }}
+                        onPlay={(item) => playUserTrack(item)}
                       />
                     ))}
                   </div>
@@ -2745,7 +2856,7 @@ export default function App() {
                       key={track.providerId + ":" + track.id}
                       track={track}
                       active={currentFullTrack?.providerId === track.providerId && currentFullTrack.id === track.id}
-                      onPlay={(item) => { void playFullTrack(item); }}
+                      onPlay={(item) => playUserTrack(item)}
                     />
                   ))}
                 </div>
@@ -2961,10 +3072,19 @@ export default function App() {
               <img src={catalogSiteTrack.artworkUrl} alt="" loading="lazy" />
             )}
             <div>
-              <p>Сайт-источник не разрешает встраивать свой плеер в другие приложения, поэтому здесь его нет — иначе оставался пустой экран.</p>
-              <button className="primary-button" onClick={() => openExternalPage(catalogSiteTrack.sourceUrl)}>
-                Открыть страницу трека в браузере <ExternalLink size={14} />
-              </button>
+              <p>У этого трека нашлись только страницы каталогов: полного потока ни один источник не отдал. Подключи ключ YouTube в профиле — и такие треки тоже пойдут в наш плеер.</p>
+              <div className="catalog-site-actions">
+                <button className="primary-button" onClick={() => openExternalPage(catalogSiteTrack.sourceUrl)}>
+                  Открыть страницу трека <ExternalLink size={14} />
+                </button>
+                <button
+                  onClick={() => openExternalPage(
+                    "https://music.youtube.com/search?q=" + encodeURIComponent(catalogSiteTrack.artist + " " + catalogSiteTrack.title),
+                  )}
+                >
+                  Найти на YouTube <ExternalLink size={14} />
+                </button>
+              </div>
             </div>
           </div>
         </aside>
@@ -3022,7 +3142,10 @@ export default function App() {
           const fallback = getEquivalentFullTrackCandidates(currentFullTrack, providerResults.tracks)
             .find((candidate) => candidate.providerId !== failedProvider);
           if (fallback) void playFullTrack(fallback, providerResults.tracks, [failedProvider]);
-          else {
+          else if (wavePlayRef.current) {
+            setStreamMessage("Поток прервался · переключаем волну");
+            playNextWaveTrack();
+          } else {
             setStreamStatus("error");
             setStreamMessage("Поток прервался, подходящего резервного источника не найдено");
           }
@@ -3110,7 +3233,7 @@ export default function App() {
               const sourceTrack = item.sourceTrack;
               return (
                 <div className="queue-drawer-row" key={item.trackId + index}>
-                  <button onClick={() => { void playFullTrack(sourceTrack); }}><strong>{sourceTrack.title}</strong><span>{sourceTrack.artist} · {sourceTrack.providerName}</span></button>
+                  <button onClick={() => playUserTrack(sourceTrack)}><strong>{sourceTrack.title}</strong><span>{sourceTrack.artist} · {sourceTrack.providerName}</span></button>
                   <button className="icon-button" onClick={() => setQueue((items) => items.filter((_, itemIndex) => itemIndex !== index))} aria-label="Убрать из очереди"><X size={14} /></button>
                 </div>
               );
