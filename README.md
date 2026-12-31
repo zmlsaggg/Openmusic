@@ -79,6 +79,10 @@ Home shelves are not hardcoded. `functions/api/charts.ts` aggregates keyless pub
 
 The pool also includes live, keyless Audius trending tracks (`apps/web/src/liveCatalog.ts`), which ship real artwork and playable full streams. Chart rows resolve a full-length source on click. Previews are never played: if a track has no full-length stream, the player says so instead of running a 30-second demo.
 
+Catalogue tracks are resolved into our own player: the artist/title is matched against the full-length providers, and the verified stream plays inline while the catalogue name stays in the status line. Only when nothing playable exists does the source panel appear.
+
+The wave works like a radio station: each candidate is resolved before it reaches the player, unplayable ones are skipped silently, a failing stream is swapped for another provider first, and the next track is prefetched while the current one plays.
+
 Playback rules that keep the player honest:
 
 - Audio is played by a plain HTML audio element. Streams are never routed through a Web Audio graph, because a cross-origin CDN without CORS headers (or a suspended `AudioContext`) turns that into silence while the UI claims it is playing.

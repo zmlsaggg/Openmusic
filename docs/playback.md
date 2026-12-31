@@ -26,11 +26,32 @@ The player is a single `<audio>` element in `apps/web/src/App.tsx`.
 
 The desktop build additionally passes `--autoplay-policy=no-user-gesture-required` to WebView2 (`apps/web/src-tauri/tauri.conf.json`).
 
-## 3. What is never played
+## 3. Catalogue pages become our player
+
+Catalogue search and imports return pages, not streams. `apps/web/src/playbackResolve.ts` turns such a track into playback:
+
+1. the artist/title is looked up across the providers that hand out full-length audio;
+2. only playable, match-scored results are used (`filterAutoPlayableResults` + `findBestTrackMatchForQuery`);
+3. the verified stream is played by our own player, with the catalogue name kept in the status line;
+4. hits are cached for 15 minutes and misses for 3 — the wave resolves candidates ahead of time, so the same request is not repeated.
+
+Only when nothing playable exists does the player show the source panel, with the original page and a YouTube search.
+
+## 4. Wave playback
+
+The wave behaves like a radio station:
+
+- a candidate is resolved **before** it reaches the player, so a track that cannot play is never displayed;
+- if a candidate has no full stream, the wave silently moves to the next one (up to eight attempts per transition);
+- every failure inside a track falls through to another provider first, and only then to the next wave track;
+- the next candidate is prefetched while the current one plays, which keeps transitions fast;
+- starting the wave never navigates: the search box and the current page stay where they are.
+
+## 5. What is never played
 
 - **30-second previews.** The `/api/preview` endpoint and the preview fallback were removed. A chart row without a full-length stream reports that instead of running a demo.
 - **Empty embeds.** Catalogue pages commonly send `X-Frame-Options` / CSP `frame-ancestors`, so embedding them produced a blank panel. The player now shows the reason and a button that opens the page in the system browser through the native `open_external` command (`apps/web/src-tauri/src/lib.rs`).
 
-## 4. Visualizer
+## 6. Visualizer
 
 The level bars are derived from the real playback position (`audio.currentTime`) and playback state, not from an analyser node. The tray equalizer icon uses the same values. This keeps the audio path free of any node that could silence it.

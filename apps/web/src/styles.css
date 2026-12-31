@@ -649,6 +649,8 @@ h1, h2, h3 { letter-spacing: -.03em; }
 .catalog-site-fallback img { width: 84px; height: 84px; flex: 0 0 auto; border-radius: 7px; object-fit: cover; border: 1px solid var(--line); }
 .catalog-site-fallback p { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
 .catalog-site-fallback .primary-button { display: inline-flex; align-items: center; gap: 7px; }
+.catalog-site-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.catalog-site-actions button { display: inline-flex; align-items: center; gap: 7px; }
 
 /* Player bar & queue ----------------------------------------------------- */
 .player-bar {
