@@ -763,10 +763,10 @@ h1, h2, h3 { letter-spacing: -.03em; }
 .update-popover-head strong { color: var(--text); font-size: 13px; }
 .update-popover-head span { color: var(--muted); font-size: 10px; }
 .update-popover > p { max-height: 70px; margin: 12px 0; overflow: hidden; color: var(--muted); font-size: 11px; line-height: 1.55; }
-.update-download { min-height: 36px; padding: 0 12px; border-radius: 6px; display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--accent-ink); background: var(--accent); font-size: 11px; font-weight: 700; }
+.update-download { min-height: 36px; width: 100%; padding: 0 12px; border: 0; border-radius: 6px; display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--accent-ink); background: var(--accent); font-family: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
 .update-download:hover { background: var(--accent-soft); }
 .update-popover-footer { margin-top: 11px; display: flex; align-items: center; justify-content: space-between; }
-.update-popover-footer a, .update-popover-footer button { padding: 3px 0; border: 0; color: var(--muted); background: transparent; font-size: 11px; cursor: pointer; }
+.update-popover-footer a, .update-popover-footer button { padding: 3px 0; border: 0; color: var(--muted); background: transparent; font-family: inherit; font-size: 11px; cursor: pointer; }
 .update-popover-footer a:hover, .update-popover-footer button:hover { color: var(--accent); }
 
 .mobile-nav { display: none; }
