@@ -93,13 +93,75 @@ function textOf(root: ParentNode, selectors: string): string {
   return root.querySelector(selectors)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
 }
 
-/** Read a value from the site-specific `data-*` attributes of a card. */
+/**
+ * A publicly declared audio file inside a card. Catalogue templates put the
+ * playable file into `audio[src]`, `data-mp3`, `data-file`, an `.mp3` anchor or
+ * a player URL. Only URLs that the page itself publishes are used — nothing is
+ * guessed, decrypted or fetched from behind an auth wall.
+ */
+// The extension must end at a delimiter, otherwise a host such as cdn.mp3party.net
+// would match on its ".mp3" prefix and cut the URL in half.
+const DECLARED_AUDIO_URL =
+  /(?:https?:)?\/\/[^\s"'<>()]+?\.(?:mp3|m4a|aac|ogg|oga|opus|flac)(?=[?#\s"'<>),]|$)/i;
+
+const MEDIA_ATTRIBUTES = ["data-mp3", "data-file", "data-audio", "data-url", "data-src", "data-stream", "data-download"];
+
+function mediaAttributeCandidates(card: HTMLElement): Array<string | null> {
+  const values: Array<string | null> = [
+    card.querySelector<HTMLAudioElement>("audio[src]")?.getAttribute("src") ?? null,
+    card.querySelector<HTMLSourceElement>("audio source[src]")?.getAttribute("src") ?? null,
+    card.querySelector<HTMLSourceElement>("source[src]")?.getAttribute("src") ?? null,
+    card.querySelector<HTMLAnchorElement>('a[href$=".mp3"], a[href$=".ogg"], a[href$=".m4a"], a[href$=".flac"]')?.getAttribute("href") ?? null,
+    card.querySelector<HTMLAnchorElement>('a[download][href^="http"]')?.getAttribute("href") ?? null,
+  ];
+
+  // Player attributes often sit on a child element, not on the card itself.
+  const holders = [card, ...card.querySelectorAll<HTMLElement>(MEDIA_ATTRIBUTES.map((name) => "[" + name + "]").join(","))];
+  for (const holder of holders) {
+    for (const name of MEDIA_ATTRIBUTES) {
+      values.push(holder.getAttribute(name));
+    }
+  }
+  return values;
+}
+
+function extractDeclaredAudioUrl(card: HTMLElement, base: string): string | undefined {
+  for (const raw of mediaAttributeCandidates(card)) {
+    if (!raw) continue;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === "#" || trimmed.startsWith("javascript:")) continue;
+    const url = safeHttpUrl(trimmed.startsWith("//") ? "https:" + trimmed : trimmed, base);
+    if (url && /\.(mp3|m4a|aac|ogg|oga|opus|flac)(\?|$)/i.test(url)) return url;
+  }
+
+  const fromMarkup = card.outerHTML.match(DECLARED_AUDIO_URL)?.[0];
+  if (fromMarkup) {
+    return safeHttpUrl(fromMarkup.startsWith("//") ? "https:" + fromMarkup : fromMarkup, base);
+  }
+  return undefined;
+}
+
+/**
+ * Read a value from the site-specific `data-*` attributes of a card. Templates
+ * put them either on the card itself or on a child node, so both are checked.
+ */
 function datasetValue(card: HTMLElement, attributes: string[]): string {
+  const attrNames = attributes.map(
+    (name) => "data-" + name.replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase()),
+  );
+  const holder = attrNames.length
+    ? card.querySelector<HTMLElement>(attrNames.map((name) => "[" + name + "]").join(","))
+    : null;
+
   for (const name of attributes) {
     const direct = (card.dataset as Record<string, string | undefined>)[name];
     if (direct && direct.trim()) return direct.trim();
-    const attr = card.getAttribute("data-" + name.replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase()));
-    if (attr && attr.trim()) return attr.trim();
+  }
+  for (const attrName of attrNames) {
+    const own = card.getAttribute(attrName);
+    if (own && own.trim()) return own.trim();
+    const child = holder?.getAttribute(attrName);
+    if (child && child.trim()) return child.trim();
   }
   return "";
 }
@@ -123,15 +185,9 @@ function parseSiteCards(
     if (!title || !artist || title.length > 180 || artist.length > 180) continue;
 
     const link = card.querySelector<HTMLAnchorElement>('a[href*="/track"], a[href*="/song"], a[href*="/music"], a[href]');
-    // Licensed sources publish a playable file reference on the card itself.
-    const declaredMedia = adapter.audioMode === "licensed-audio"
-      ? safeHttpUrl(
-          card.querySelector<HTMLSourceElement>("audio[src], source[src]")?.getAttribute("src") ??
-          card.getAttribute("data-mp3") ??
-          card.querySelector<HTMLAnchorElement>('a[href$=".mp3"], a[href$=".ogg"]')?.getAttribute("href"),
-          sourceUrl,
-        )
-      : undefined;
+    // Any catalogue template that publishes a file URL gets it used: that is the
+    // difference between "card metadata" and a track that actually plays.
+    const declaredMedia = extractDeclaredAudioUrl(card, sourceUrl);
     const pageUrl = safeHttpUrl(link?.getAttribute("href"), sourceUrl) ?? safeHttpUrl(sourceUrl);
     if (!pageUrl) continue;
     const key = (artist + "::" + title).toLocaleLowerCase();
@@ -158,8 +214,8 @@ function parseSiteCards(
         url: pageUrl,
         state: declaredMedia ? "active" : "degraded",
         stateMessage: declaredMedia
-          ? "Источник публикует прямой аудиофайл со свободной лицензией — трек играет в плеере OpenMusic."
-          : "Импортирована карточка каталога. Воспроизведение доступно на исходной странице; прямой MP3 URL не извлекается.",
+          ? "Страница каталога публикует прямую аудиоссылку — трек играет в плеере OpenMusic."
+          : "Импортирована карточка каталога без аудиоссылки во вёрстке: играет только на сайте-источнике.",
         ...(declaredMedia ? { mediaUrl: declaredMedia } : {}),
         ...(Number.isFinite(metric) && metric > 0 ? { metrics: { downloadCount: metric } } : {}),
       },

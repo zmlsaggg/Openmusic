@@ -28,14 +28,16 @@ The desktop build additionally passes `--autoplay-policy=no-user-gesture-require
 
 ## 3. Catalogue pages become our player
 
-Catalogue search and imports return pages, not streams. `apps/web/src/playbackResolve.ts` turns such a track into playback:
+Catalogue search and imports return pages, not streams. `apps/web/src/playbackResolve.ts` turns such a track into playback with two sweeps running at the same time:
 
-1. the artist/title is looked up across the providers that hand out full-length audio;
-2. only playable, match-scored results are used (`filterAutoPlayableResults` + `findBestTrackMatchForQuery`);
-3. the verified stream is played by our own player, with the catalogue name kept in the status line;
-4. hits are cached for 15 minutes and misses for 3 — the wave resolves candidates ahead of time, so the same request is not repeated.
+1. **providers** — Audius, Openverse, Internet Archive, ccMixter, Jamendo, connected servers, YouTube (when configured);
+2. **catalogues** — every enabled site is searched, its markup parsed for a publicly declared audio file (`audio[src]`, `data-mp3`, `data-file`, `.mp3` links, player config in the card).
 
-Only when nothing playable exists does the player show the source panel, with the original page and a YouTube search.
+Both sweeps feed one queue. Candidates are scored against the request (0.62 for catalogue hits, 0.74 for providers), verified with a muted metadata probe in parallel batches of four, and the **first candidate that opens wins** — the listener never waits for the slowest source. Probe results are memoized, so a dead URL is never retried.
+
+Hits are cached for 20 minutes and misses for 3; the wave prefetches the next three candidates while the current track plays, so most transitions are instant.
+
+Only when neither sweep finds anything playable does the player show the source panel, with the original page and a YouTube search.
 
 ## 4. Wave playback
 

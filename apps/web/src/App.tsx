@@ -64,7 +64,7 @@ import {
   filterAutoPlayableResults,
 } from "./providers";
 import { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
-import { resolvePlayableSource } from "./playbackResolve";
+import { prefetchPlayableSource, resolvePlayableSource } from "./playbackResolve";
 import { CATALOG_SEARCH_SOURCES, DEFAULT_ENABLED_CATALOG_SOURCE_IDS, searchCatalogNetwork } from "./catalog/CatalogNetworkSearch";
 import { catalogAudioModeLabel } from "./catalog/siteAdapters";
 import { PopularityEngine } from "./catalog/PopularityEngine";
@@ -1363,7 +1363,10 @@ export default function App() {
       setStreamStatus("connecting");
       setStreamMessage("Ищем воспроизводимую версию: " + track.title);
 
-      const resolution = await resolvePlayableSource(track.artist, track.title);
+      const resolution = await resolvePlayableSource(track.artist, track.title, {
+        aggregator: catalogAggregatorRef.current,
+        catalogSourceIds: enabledCatalogSources,
+      });
       if (resolution.track) {
         const pool = resolution.results?.tracks ?? [resolution.track];
         if (resolution.results) setProviderResults(resolution.results);
@@ -1377,7 +1380,7 @@ export default function App() {
       setPlaybackTime(0);
       setPlaybackDuration(track.durationMs / 1000);
       setStreamStatus("error");
-      setStreamMessage("Полного потока у источников нет — открой страницу трека.");
+      setStreamMessage("Полного потока нет ни в каталогах, ни у провайдеров — открой страницу трека.");
       recordChartView(track);
       return false;
     }
@@ -1573,7 +1576,7 @@ export default function App() {
     }
 
     setStreamStatus("error");
-    setStreamMessage("Полной записи не нашлось. Подключи YouTube или свой сервер в профиле.");
+    setStreamMessage("Полной записи не нашлось ни у провайдеров, ни в каталогах. Подключи ключ YouTube в профиле — тогда найдётся почти всё.");
   }
 
   function addFullTrackToQueue(track: FullTrackResult) {
@@ -1944,7 +1947,7 @@ export default function App() {
 
     const startIndex = Math.max(0, pool.findIndex((track) => track.id === startId));
     const ordered = [...pool.slice(startIndex), ...pool.slice(0, startIndex)];
-    const attempts = Math.min(ordered.length, 8);
+    const attempts = Math.min(ordered.length, 6);
     const runId = ++waveRunRef.current;
 
     for (let index = 0; index < attempts; index += 1) {
@@ -1966,7 +1969,10 @@ export default function App() {
       const chartEntry = chartTrackById.get(track.id);
       const artist = chartEntry?.artist ?? track.artist;
       const title = chartEntry?.title ?? track.title;
-      const resolution = await resolvePlayableSource(artist, title);
+      const resolution = await resolvePlayableSource(artist, title, {
+        aggregator: catalogAggregatorRef.current,
+        catalogSourceIds: enabledCatalogSources,
+      });
       if (!wavePlayRef.current || runId !== waveRunRef.current) return false;
       if (!resolution.track) continue;
 
@@ -1982,13 +1988,15 @@ export default function App() {
         const started = await playFullTrack(resolution.track, resolution.results?.tracks ?? [resolution.track]);
         if (started) {
           setStreamMessage(resolution.track.providerName + " · волна");
-          // Warm the next candidate while this one plays: the transition stays instant.
-          const upcoming = ordered.slice(index + 1).find((candidate) => candidate.id !== track.id);
-          if (upcoming) {
-            const upcomingChart = chartTrackById.get(upcoming.id);
-            void resolvePlayableSource(
-              upcomingChart?.artist ?? upcoming.artist,
-              upcomingChart?.title ?? upcoming.title,
+          // Warm the next candidates while this one plays: the transition stays
+          // instant, and a track without a stream is already known as a miss.
+          const upcoming = ordered.slice(index + 1, index + 4).filter((candidate) => candidate.id !== track.id);
+          for (const candidate of upcoming) {
+            const candidateChart = chartTrackById.get(candidate.id);
+            prefetchPlayableSource(
+              candidateChart?.artist ?? candidate.artist,
+              candidateChart?.title ?? candidate.title,
+              { aggregator: catalogAggregatorRef.current, catalogSourceIds: enabledCatalogSources },
             );
           }
           return true;
@@ -2256,10 +2264,22 @@ export default function App() {
                     </div>
                     {releaseUpdate.notes && <p>{releaseUpdate.notes.replace(/\s+/g, " ").slice(0, 220)}</p>}
                     {releaseUpdate.installerUrl
-                      ? <a className="update-download" href={releaseUpdate.installerUrl} target="_blank" rel="noreferrer"><Download size={14} /> Скачать установщик</a>
-                      : <a className="update-download" href={releaseUpdate.releaseUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Открыть релиз</a>}
+                      ? (
+                        <button
+                          type="button"
+                          className="update-download"
+                          onClick={() => openExternalPage(releaseUpdate.installerUrl as string)}
+                        >
+                          <Download size={14} /> Скачать установщик
+                        </button>
+                      )
+                      : (
+                        <button type="button" className="update-download" onClick={() => openExternalPage(releaseUpdate.releaseUrl)}>
+                          <ExternalLink size={14} /> Открыть релиз
+                        </button>
+                      )}
                     <div className="update-popover-footer">
-                      <a href={releaseUpdate.releaseUrl} target="_blank" rel="noreferrer">Что нового</a>
+                      <button type="button" className="link-button" onClick={() => openExternalPage(releaseUpdate.releaseUrl)}>Что нового</button>
                       <button onClick={() => {
                         writeStorage("openmusic:dismissed-update", releaseUpdate.tag);
                         setReleaseUpdate(null);

@@ -50,6 +50,16 @@ The optional list is a set of candidates, not a claim that every hostname is liv
 - Both transports only query allowlisted hosts. They check the public homepage and robots.txt, discover a public GET/POST search form, restrict redirects to the same site, cap HTML size and use request timeouts. They do not send login cookies, rotate proxies, solve CAPTCHAs or bypass bot controls.
 - Enabled sources are queried with a ten-request concurrency limit. The search does not stop after the first exact match from another provider.
 
+## Declared audio files
+
+Catalogue cards frequently publish the playable file in their own markup: `audio[src]`, a `<source>` element, `data-mp3` / `data-file` / `data-audio` / `data-url` attributes on the card or on a child player node, an `.mp3` download link, or a player config embedded in the card. That URL is extracted and used directly, so the track plays in the OpenMusic player instead of a panel saying "only on the site".
+
+Rules that are not bent:
+
+- only URLs the page itself publishes are used — nothing is decompiled, decrypted, guessed or requested from behind auth, a paywall or a bot check;
+- every extracted URL is probed with a muted metadata load before it is played; dead or 404 links are dropped;
+- a page that exposes no file keeps its honest "plays only on the site" state.
+
 ## Per-site parsing profiles
 
 Every catalogue host now has its own parsing profile in apps/web/src/catalog/siteAdapters.ts instead of one shared selector list. A profile declares:
