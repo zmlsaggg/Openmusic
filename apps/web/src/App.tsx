@@ -2013,7 +2013,7 @@ export default function App() {
 
     if (runId === waveRunRef.current && wavePlayRef.current) {
       setStreamStatus("error");
-      setStreamMessage("Волна не нашла полных потоков. Добавь ключ YouTube в профиле — тогда в волну пойдёт почти всё.");
+      setStreamMessage("Волна не нашла полных потоков: все источники молчат. Проверь подключение и попробуй ещё раз.");
     }
     return false;
   }
@@ -2980,8 +2980,8 @@ export default function App() {
                   <div className="settings-subhead"><Youtube size={17} /><div><strong>YouTube · официальный видеоплеер</strong></div></div>
                   <form className="settings-inline-form" onSubmit={configureYouTube}>
                     <label className="settings-field">
-                      <span>YouTube Data API v3 key</span>
-                      <input type="password" autoComplete="off" value={youtubeKeyInput} onChange={(event) => setYoutubeKeyInput(event.target.value)} placeholder={youtubeKeyConfigured ? "Ключ задан на эту сессию" : "Вставь API key"} />
+                      <span>YouTube Data API v3 key · необязательно</span>
+                      <input type="password" autoComplete="off" value={youtubeKeyInput} onChange={(event) => setYoutubeKeyInput(event.target.value)} placeholder={youtubeKeyConfigured ? "Ключ задан на эту сессию" : "Без ключа поиск тоже работает"} />
                     </label>
                     <button className="primary-button" type="submit" disabled={!youtubeKeyInput.trim()}>Подключить</button>
                   </form>
@@ -3099,7 +3099,7 @@ export default function App() {
               <img src={catalogSiteTrack.artworkUrl} alt="" loading="lazy" />
             )}
             <div>
-              <p>У этого трека нашлись только страницы каталогов: полного потока ни один источник не отдал. Подключи ключ YouTube в профиле — и такие треки тоже пойдут в наш плеер.</p>
+              <p>У этого трека нашлись только страницы каталогов: ни один источник не отдал полный поток, а YouTube не предложил совпадения. Можно открыть страницу трека или повторить поиск позже.</p>
               <div className="catalog-site-actions">
                 <button className="primary-button" onClick={() => openExternalPage(catalogSiteTrack.sourceUrl)}>
                   Открыть страницу трека <ExternalLink size={14} />

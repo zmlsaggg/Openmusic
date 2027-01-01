@@ -38,7 +38,7 @@ Private, deleted, region-restricted or non-embeddable tracks may remain unavaila
 
 ### YouTube and YouTube Music
 
-A single public video can be imported by URL through YouTube oEmbed without an API key. A playlist can be imported with a free YouTube Data API v3 key, subject to the standard API quota. Playback always remains in YouTube's official embedded player; OpenMusic does not extract the media stream.
+A single public video can be imported by URL through YouTube oEmbed without an API key, and video search needs no key either: the public search page is read for video ids and the best match is played. A playlist can be imported with a free YouTube Data API v3 key, subject to the standard API quota. Playback always remains in YouTube's official embedded player; OpenMusic does not extract the media stream.
 
 ## Full-track search and playback
 

@@ -130,7 +130,8 @@ function chartsEndpoints(): Plugin {
 }
 
 /**
- * Dev twins of the `/api/catalog-search` and `/api/catalog-page` Pages Functions.
+ * Dev twins of the `/api/catalog-search`, `/api/catalog-page` and
+ * `/api/youtube-search` Pages Functions.
  *
  * Without them the catalogue sweep is dead under `vite dev` (no `/api/*` is
  * served), which makes the browser preview look like "nothing found" even when
@@ -139,7 +140,7 @@ function chartsEndpoints(): Plugin {
  * rules.
  */
 function catalogEndpoints(): Plugin {
-  const names = ["catalog-search", "catalog-page"];
+  const names = ["catalog-search", "catalog-page", "youtube-search"];
 
   return {
     name: "openmusic-catalog-endpoints",
