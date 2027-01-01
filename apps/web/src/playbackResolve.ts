@@ -62,6 +62,12 @@ const MAX_ENTRIES = 200;
 const CATALOG_MATCH_THRESHOLD = 0.62;
 const PROVIDER_MATCH_THRESHOLD = 0.74;
 const PROBE_BATCH = 4;
+/**
+ * How long an embed-only queue waits for a real audio file. Catalogue search
+ * takes a few round trips; an MP3 in our own player is preferred over a YouTube
+ * embed, but only by a moment — never longer than this.
+ */
+const EMBED_GRACE_MS = 1200;
 const MAX_PROBES = 16;
 const MAX_POOL = 24;
 /** Track pages worth opening per query; the top matches only. */
@@ -316,6 +322,25 @@ export async function resolvePlayableSource(
 
     while (true) {
       if (options.signal?.aborted) break;
+
+      // Only embeds are ready while the catalogue sweep is still running: give a
+      // declared audio file a moment to arrive before starting the embed.
+      if (queue.length > 0 && !queue.some((candidate) => !isEmbed(candidate.track)) && openSweeps > 0) {
+        const remaining = EMBED_GRACE_MS - (Date.now() - startedAt);
+        if (remaining > 0) {
+          await new Promise<void>((resolve) => {
+            let timer = 0;
+            const finish = () => {
+              window.clearTimeout(timer);
+              if (wakeConsumer === finish) wakeConsumer = null;
+              resolve();
+            };
+            wakeConsumer = finish;
+            timer = window.setTimeout(finish, remaining);
+          });
+          continue;
+        }
+      }
 
       // Take a batch of the best remaining candidates.
       const batch: Candidate[] = [];

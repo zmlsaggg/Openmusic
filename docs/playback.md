@@ -9,7 +9,8 @@ How a click becomes sound in OpenMusic, and which failure modes are ruled out by
 - Audius (full streams, official API),
 - Openverse and Internet Archive (Creative Commons / public domain files),
 - ccMixter through its **JSON** API — `download_url` is the real CC-BY file, so these are full-length tracks, not page links,
-- Jamendo (when a client id is configured), direct audio sources, OpenSubsonic, YouTube.
+- Jamendo (when a client id is configured), direct audio sources, OpenSubsonic,
+- YouTube — with a Data API key when one is configured, and **without any key** otherwise: the public search page is read for video ids, and playback is the official `youtube-nocookie.com` embed in both cases. This is the only keyless source with mainstream releases.
 
 Each candidate is probed once with a muted metadata-only `HTMLAudioElement` (`apps/web/src/playability.ts`); URLs that cannot open are dropped from the list before it is shown or auto-played.
 
@@ -30,7 +31,7 @@ The desktop build additionally passes `--autoplay-policy=no-user-gesture-require
 
 Catalogue search and imports return pages, not streams. `apps/web/src/playbackResolve.ts` turns such a track into playback with three sweeps running at the same time:
 
-1. **providers** — Audius, Openverse, Internet Archive, ccMixter, Jamendo, connected servers, YouTube (when configured);
+1. **providers** — Audius, Openverse, Internet Archive, ccMixter, Jamendo, connected servers, and YouTube (key or keyless public search);
 2. **catalogues** — every enabled site is searched with a direct search URL (`/search?q=…`) and, only as a fallback, by discovering the site's own search form. The markup is parsed for a publicly declared audio file (`audio[src]`, `data-mp3`, `data-file`, `.mp3` links, player config in the card);
 3. **track pages** — when a search result only links to a track page, that page is read (`/api/catalog-page` on the web, the `fetch_catalog_page` command in packaged builds) and the file its own player publishes is used. The page must contain the requested artist and title before its file is trusted, so a cover, a remix or unrelated noise is rejected rather than played.
 
@@ -39,6 +40,8 @@ All three sweeps feed one queue. Candidates are scored against the request (0.62
 Hits are cached for 20 minutes and misses for 45 seconds — long enough to absorb a double tap, short enough that pressing play again really retries every source. The wave prefetches the next three candidates while the current track plays, so most transitions are instant.
 
 Every "no stream of its own" path goes through the same resolver: chart rows, search hits, imported catalogue tracks and the wave. Only when all three sweeps find nothing playable does the player show the source panel, with the original page and a YouTube search.
+
+Direct audio files always outrank embeds in the queue, and an embed-only queue waits up to 1.2 s for a declared file before it starts, so a catalogue MP3 that arrives in time wins. The YouTube embed is what keeps a mainstream track from ending in silence when every catalogue is blocked — it plays in the app's own player dock, never as a "open the page" card.
 
 Both transports are restricted: only hosts from the catalogue allowlist, `robots.txt` respected, same-host redirects only, ≤2.5 MB and ≤8 s per page. A blocked `robots.txt` or a broken homepage never takes a source down — it only loses the form fallback.
 

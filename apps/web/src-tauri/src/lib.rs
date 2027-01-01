@@ -1,4 +1,5 @@
 mod catalog;
+mod youtube;
 
 /// Open a public page in the system browser.
 ///
@@ -132,6 +133,7 @@ pub fn run() {
             catalog::search_catalog,
             catalog::search_ccmixter,
             catalog::fetch_catalog_page,
+            youtube::search_youtube_html,
             open_external
         ])
         .run(tauri::generate_context!())

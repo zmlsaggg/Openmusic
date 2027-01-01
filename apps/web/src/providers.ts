@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { scoreTrackMatch } from "./catalog/trackMatching";
 import { filterPlayableResultsDetailed } from "./playability";
+import { searchYouTubeKeyless } from "./youtubeKeyless";
 
 export type MusicSourceId =
   | "audius"
@@ -782,7 +783,13 @@ function searchKnownYouTubeReleases(query: string): FullTrackResult[] {
 
 async function searchYouTube(query: string, signal?: AbortSignal): Promise<FullTrackResult[]> {
   const knownReleases = searchKnownYouTubeReleases(query);
-  if (!youtubeApiKey) return knownReleases;
+  if (!youtubeApiKey) {
+    // No key: the public YouTube search page still gives us video ids, and the
+    // player is the official embed either way.
+    const keyless = await searchYouTubeKeyless(query, signal);
+    const seen = new Set(knownReleases.map((track) => track.youtubeVideoId));
+    return [...knownReleases, ...keyless.filter((track) => !seen.has(track.youtubeVideoId))];
+  }
 
   const searchUrl = new URL(YOUTUBE_API + "/search");
   searchUrl.searchParams.set("part", "snippet");
@@ -840,7 +847,12 @@ async function searchYouTube(query: string, signal?: AbortSignal): Promise<FullT
     }];
   });
   const seen = new Set(knownReleases.map((track) => track.id));
-  return [...knownReleases, ...liveResults.filter((track) => !seen.has(track.id))];
+  const merged = [...knownReleases, ...liveResults.filter((track) => !seen.has(track.id))];
+  if (merged.length) return merged;
+
+  // A configured key that returns nothing (quota, wrong key, region) must not
+  // leave the listener with silence: the public search page still works.
+  return searchYouTubeKeyless(query, signal);
 }
 
 async function searchOpenSubsonicSource(
@@ -946,7 +958,9 @@ export function getMusicProviders(): ProviderHealth[] {
       name: "YouTube",
       configured: Boolean(youtubeApiKey),
       state: youtubeApiKey ? "ready" : "needs_setup",
-      detail: youtubeApiKey ? "Поиск через YouTube Data API · официальный видеоплеер" : "Пара быстрых примеров доступна · ключ включает общий поиск",
+      detail: youtubeApiKey
+        ? "Поиск через YouTube Data API · официальный видеоплеер"
+        : "Поиск без ключа через публичную страницу YouTube · официальный видеоплеер",
     },
     {
       id: "soundcloud",
