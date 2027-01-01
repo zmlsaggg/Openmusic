@@ -31,7 +31,28 @@ The default set retains the earlier 14 catalogue integrations and adds eight pub
 - MP3.pm — mp3.pm
 - Muzub — muzub.net
 
-A public homepage being reachable is not the same as a compatible search form or a playable embedded track. Each result is still parsed and checked independently; anti-bot responses, unavailable forms, regional restrictions and iframe rules can make an individual source unusable.
+### How a search is performed
+
+Two transports exist and behave the same way:
+
+- on the web — `functions/api/catalog-search.ts` for a search page and `functions/api/catalog-page.ts` for a single track page;
+- in packaged builds — the `search_catalog` and `fetch_catalog_page` Tauri commands (`apps/web/src-tauri/src/catalog.rs`), because `/api/*` does not exist inside the desktop or Android shell.
+
+Both transports share one host registry (`functions/api/_catalog-sites.ts`, mirrored by `SITES` in `catalog.rs`), so neither can be used as an open proxy.
+
+Per source, in order:
+
+1. a **direct search URL** (`/search?q={q}`, `/search?query={q}`) — no form scraping, no guessing of parameter names;
+2. the site's own search **form**, discovered on the homepage, used only when the direct URL fails;
+3. no result at all — the source is skipped; one failing source never affects another.
+
+A blocked `robots.txt`, a homepage that is unreachable and a homepage without a form are all non-fatal now: the first two only lose the form fallback, the third is why the direct URL exists.
+
+### From a link to sound
+
+Many templates publish search results as bare links to track pages (`<a href="/song/1299079">…</a>`) and deliver the file over XHR, so the markup of the results page contains no media URL at all. For those, `apps/web/src/playbackResolve.ts` reads the top matching track pages and extracts the file the page itself publishes — `audio[src]`, a `<source>`, `data-mp3`/`data-file`/`data-audio`/`data-url`, an `.mp3` download link, or a literal file URL inside an inline player config. The page is only trusted when it actually contains the requested artist and title.
+
+A public homepage being reachable is not the same as a working search or a playable file. Each result is still parsed and checked independently; anti-bot responses, regional restrictions, hotlink protection and iframe rules can make an individual source unusable, and the player then reports that instead of showing a silent track.
 
 ### Optional candidates
 

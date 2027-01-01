@@ -131,6 +131,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             catalog::search_catalog,
             catalog::search_ccmixter,
+            catalog::fetch_catalog_page,
             open_external
         ])
         .run(tauri::generate_context!())

@@ -7,6 +7,7 @@ import type {
 } from "../types";
 import { makeImportedTrack, parseIsoDuration, safeHttpUrl } from "../normalization";
 import { parseMusicHtml } from "./UniversalHtmlSource";
+import { extractAudioUrlFromElement, extractAudioUrlFromHtml } from "../declaredAudio";
 import { adapterCardSelector, getCatalogAdapter, type CatalogSiteAdapter } from "../siteAdapters";
 
 type SiteConfig = {
@@ -94,51 +95,12 @@ function textOf(root: ParentNode, selectors: string): string {
 }
 
 /**
- * A publicly declared audio file inside a card. Catalogue templates put the
- * playable file into `audio[src]`, `data-mp3`, `data-file`, an `.mp3` anchor or
- * a player URL. Only URLs that the page itself publishes are used — nothing is
- * guessed, decrypted or fetched from behind an auth wall.
+ * Audio that the card publishes: `audio[src]`, `data-mp3`, `data-file`, an `.mp3`
+ * anchor or a player URL. Sites that only link to a track page are resolved by
+ * reading that page later, so a card without media is still useful.
  */
-// The extension must end at a delimiter, otherwise a host such as cdn.mp3party.net
-// would match on its ".mp3" prefix and cut the URL in half.
-const DECLARED_AUDIO_URL =
-  /(?:https?:)?\/\/[^\s"'<>()]+?\.(?:mp3|m4a|aac|ogg|oga|opus|flac)(?=[?#\s"'<>),]|$)/i;
-
-const MEDIA_ATTRIBUTES = ["data-mp3", "data-file", "data-audio", "data-url", "data-src", "data-stream", "data-download"];
-
-function mediaAttributeCandidates(card: HTMLElement): Array<string | null> {
-  const values: Array<string | null> = [
-    card.querySelector<HTMLAudioElement>("audio[src]")?.getAttribute("src") ?? null,
-    card.querySelector<HTMLSourceElement>("audio source[src]")?.getAttribute("src") ?? null,
-    card.querySelector<HTMLSourceElement>("source[src]")?.getAttribute("src") ?? null,
-    card.querySelector<HTMLAnchorElement>('a[href$=".mp3"], a[href$=".ogg"], a[href$=".m4a"], a[href$=".flac"]')?.getAttribute("href") ?? null,
-    card.querySelector<HTMLAnchorElement>('a[download][href^="http"]')?.getAttribute("href") ?? null,
-  ];
-
-  // Player attributes often sit on a child element, not on the card itself.
-  const holders = [card, ...card.querySelectorAll<HTMLElement>(MEDIA_ATTRIBUTES.map((name) => "[" + name + "]").join(","))];
-  for (const holder of holders) {
-    for (const name of MEDIA_ATTRIBUTES) {
-      values.push(holder.getAttribute(name));
-    }
-  }
-  return values;
-}
-
 function extractDeclaredAudioUrl(card: HTMLElement, base: string): string | undefined {
-  for (const raw of mediaAttributeCandidates(card)) {
-    if (!raw) continue;
-    const trimmed = raw.trim();
-    if (!trimmed || trimmed === "#" || trimmed.startsWith("javascript:")) continue;
-    const url = safeHttpUrl(trimmed.startsWith("//") ? "https:" + trimmed : trimmed, base);
-    if (url && /\.(mp3|m4a|aac|ogg|oga|opus|flac)(\?|$)/i.test(url)) return url;
-  }
-
-  const fromMarkup = card.outerHTML.match(DECLARED_AUDIO_URL)?.[0];
-  if (fromMarkup) {
-    return safeHttpUrl(fromMarkup.startsWith("//") ? "https:" + fromMarkup : fromMarkup, base);
-  }
-  return undefined;
+  return extractAudioUrlFromElement(card, base) ?? extractAudioUrlFromHtml(card.outerHTML, base);
 }
 
 /**
@@ -166,6 +128,68 @@ function datasetValue(card: HTMLElement, attributes: string[]): string {
   return "";
 }
 
+/**
+ * Many templates render search results as a bare list of links to track pages
+ * (`<a href="/song/1299079">…</a>`) without any card class we could rely on.
+ * Those anchors are turned into cards here, otherwise a whole site looks empty.
+ */
+const TRACK_PAGE_LINK =
+  'a[href*="/song/"], a[href*="/track/"], a[href*="/music/"], a[href*="/mp3/"], a[href*="/download/"], a[href*="/files/"]';
+
+const TITLE_HINTS = '[class*="title"], [class*="name"], [itemprop="name"], [data-title]';
+const ARTIST_HINTS = '[class*="artist"], [class*="author"], [class*="performer"], [itemprop="byArtist"], [data-artist]';
+
+function cleanCardText(value: string): string {
+  return value
+    .replace(/\s+/g, " ")
+    .replace(/\b\d{1,2}:\d{2}\b/g, " ")
+    .replace(/\b(19|20)\d{2}\b/g, " ")
+    .replace(/\b\d{2,3}\s?kbps\b/gi, " ")
+    .replace(/\b(mp3|flac|m4a)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function splitAnchorCard(anchor: HTMLAnchorElement): { title: string; artist: string } {
+  const title = cleanCardText(anchor.querySelector<HTMLElement>(TITLE_HINTS)?.textContent ?? "");
+  const artist = cleanCardText(anchor.querySelector<HTMLElement>(ARTIST_HINTS)?.textContent ?? "");
+  if (title) return { title, artist };
+
+  // No title/artist classes: use the visible lines of the card, longest first as
+  // the title and the remaining line as the performer.
+  const lines = cleanCardText(anchor.textContent ?? "")
+    .split(/\s{2,}|\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!lines.length) return { title: "", artist: "" };
+  if (lines.length === 1) {
+    const single = lines[0];
+    const separator = single.indexOf(" - ");
+    if (separator > 0) {
+      return {
+        title: single.slice(separator + 3).trim(),
+        artist: single.slice(0, separator).trim(),
+      };
+    }
+    return { title: single, artist: "" };
+  }
+  return { title: lines[0], artist: lines.slice(1).join(" ") };
+}
+
+function anchorCards(doc: Document, cardSelector: string): HTMLAnchorElement[] {
+  const anchors = [...doc.querySelectorAll<HTMLAnchorElement>(TRACK_PAGE_LINK)];
+  const seen = new Set<string>();
+  return anchors.filter((anchor) => {
+    const href = anchor.getAttribute("href") ?? "";
+    if (!href || href === "#" || seen.has(href)) return false;
+    // Rows already covered by the card selectors are parsed there.
+    if (cardSelector && anchor.closest(cardSelector)) return false;
+    if (anchor.closest("nav, header, footer")) return false;
+    seen.add(href);
+    return true;
+  });
+}
+
 function parseSiteCards(
   html: string,
   sourceUrl: string,
@@ -173,18 +197,33 @@ function parseSiteCards(
   adapter: CatalogSiteAdapter,
 ): ImportedTrack[] {
   const doc = new DOMParser().parseFromString(html, "text/html");
-  const cards = [...doc.querySelectorAll<HTMLElement>(adapterCardSelector(adapter))];
+  const cardSelector = adapterCardSelector(adapter);
   const tracks: ImportedTrack[] = [];
   const seen = new Set<string>();
 
-  for (const card of cards) {
-    const title = datasetValue(card, adapter.titleAttributes) ||
-      textOf(card, '[itemprop="name"], .track-title, .song-title, .music-title, .title, h2, h3, h4');
-    const artist = datasetValue(card, adapter.artistAttributes) ||
-      textOf(card, '[itemprop="byArtist"], .track-artist, .song-artist, .artist, .author, .performer');
-    if (!title || !artist || title.length > 180 || artist.length > 180) continue;
+  const rows: Array<{ card: HTMLElement; split?: { title: string; artist: string } }> = [
+    ...[...doc.querySelectorAll<HTMLElement>(cardSelector)].map((card) => ({ card })),
+    ...anchorCards(doc, cardSelector).map((anchor) => ({ card: anchor, split: splitAnchorCard(anchor) })),
+  ];
 
-    const link = card.querySelector<HTMLAnchorElement>('a[href*="/track"], a[href*="/song"], a[href*="/music"], a[href]');
+  for (const { card, split } of rows) {
+    const title = split
+      ? split.title
+      : datasetValue(card, adapter.titleAttributes) ||
+        textOf(card, '[itemprop="name"], .track-title, .song-title, .music-title, .title, h2, h3, h4');
+    const artist = split
+      ? split.artist
+      : datasetValue(card, adapter.artistAttributes) ||
+        textOf(card, '[itemprop="byArtist"], .track-artist, .song-artist, .artist, .author, .performer');
+    if (!title || title.length > 180 || artist.length > 180) continue;
+    // A performer is optional for anchors: the track page itself is verified later.
+    if (!artist && !split) continue;
+
+    // The card itself can be the anchor (bare link lists), so check it first:
+    // `querySelector` only looks at descendants.
+    const link = card.tagName === "A"
+      ? (card as HTMLAnchorElement)
+      : card.querySelector<HTMLAnchorElement>('a[href*="/track"], a[href*="/song"], a[href*="/music"], a[href]');
     // Any catalogue template that publishes a file URL gets it used: that is the
     // difference between "card metadata" and a track that actually plays.
     const declaredMedia = extractDeclaredAudioUrl(card, sourceUrl);

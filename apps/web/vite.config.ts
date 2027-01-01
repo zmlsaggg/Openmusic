@@ -1,4 +1,5 @@
 import { defineConfig, type Plugin } from "vite";
+import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 
 /**
@@ -128,8 +129,54 @@ function chartsEndpoints(): Plugin {
   };
 }
 
+/**
+ * Dev twins of the `/api/catalog-search` and `/api/catalog-page` Pages Functions.
+ *
+ * Without them the catalogue sweep is dead under `vite dev` (no `/api/*` is
+ * served), which makes the browser preview look like "nothing found" even when
+ * the deployed build works. The handlers are the production files themselves, so
+ * dev and Pages behave the same: same allowlist, robots.txt, redirect and size
+ * rules.
+ */
+function catalogEndpoints(): Plugin {
+  const names = ["catalog-search", "catalog-page"];
+
+  return {
+    name: "openmusic-catalog-endpoints",
+    configureServer(server) {
+      const root = resolve(process.cwd(), "../../functions/api");
+
+      for (const name of names) {
+        server.middlewares.use("/api/" + name, async (request, response) => {
+          const send = (status: number, body: string, headers: Record<string, string> = {}) => {
+            response.statusCode = status;
+            for (const [key, value] of Object.entries(headers)) response.setHeader(key, value);
+            response.setHeader("Content-Type", "application/json; charset=utf-8");
+            response.end(body);
+          };
+
+          try {
+            const module = (await server.ssrLoadModule(root + "/" + name + ".ts")) as {
+              onRequest: (context: { request: Request }) => Promise<Response>;
+            };
+            const url = new URL(request.url ?? "", "http://localhost");
+            const controller = new AbortController();
+            request.on("close", () => controller.abort());
+            const upstream = await module.onRequest({
+              request: new Request(url.toString(), { method: "GET", signal: controller.signal }),
+            });
+            send(upstream.status, await upstream.text());
+          } catch (error) {
+            send(500, JSON.stringify({ error: error instanceof Error ? error.message : "catalog endpoint failed" }));
+          }
+        });
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), artworkEndpoint(), chartsEndpoints()],
+  plugins: [react(), artworkEndpoint(), chartsEndpoints(), catalogEndpoints()],
   server: {
     host: "0.0.0.0",
     port: 1420,
