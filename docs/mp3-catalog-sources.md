@@ -42,11 +42,27 @@ Both transports share one host registry (`functions/api/_catalog-sites.ts`, mirr
 
 Per source, in order:
 
-1. a **direct search URL** (`/search?q={q}`, `/search?query={q}`) — no form scraping, no guessing of parameter names;
-2. the site's own search **form**, discovered on the homepage, used only when the direct URL fails;
+1. a **direct search URL** — a site-specific one where it is known, then the generic list every engine of this kind accepts (`/search?q=`, `/search/?q=`, `/poisk?q=`, `/find?q=`, `/search?text=`, `/search?search=`). A response only counts when it actually looks like a result list (track links, media, durations), so a 404 or a homepage returned with status 200 is not accepted;
+2. the site's own search **form**, discovered on the homepage, used only when no direct URL works;
 3. no result at all — the source is skipped; one failing source never affects another.
 
+Each source has a budget of 5 s for direct URLs and 7 s overall, so one dead host cannot slow the whole sweep down.
+
 A blocked `robots.txt`, a homepage that is unreachable and a homepage without a form are all non-fatal now: the first two only lose the form fallback, the third is why the direct URL exists.
+
+### Checking your own source list
+
+Settings → *Источники поиска* → **Проверить** runs a real query against every enabled source with the same transport, parser and track-page hop that playback uses, and reports per source:
+
+| state | meaning |
+|---|---|
+| `audio` | the results markup already contains a playable file |
+| `page` | the track page publishes the file — the resolver reads it |
+| `empty` | cards but no audio anywhere, or nothing parsed |
+| `blocked` | HTTP error, `robots.txt`, or a source that never answered |
+| `skipped` | the transport is unavailable in this build |
+
+The report can be copied as text (`Скопировать отчёт`).
 
 ### From a link to sound
 

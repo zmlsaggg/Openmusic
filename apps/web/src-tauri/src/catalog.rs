@@ -95,17 +95,48 @@ struct CachedPreflight {
 
 static PREFLIGHT_CACHE: OnceLock<Mutex<HashMap<String, CachedPreflight>>> = OnceLock::new();
 
-/// Known search URLs per catalogue. Scraping a homepage for a form misses a lot
-/// of templates, so a direct GET is tried first and form discovery is the fallback.
-fn search_template(id: &str) -> Option<&'static str> {
-    match id {
-        "mp3party" | "vipmuz-net" | "vipmuzic" | "muzsky" | "muzfrog" | "muzbab" | "mp3teka"
-        | "soundtivo" | "audset" | "tunemir" | "hitmo" | "muzfine" | "zzz-fm" | "zunor"
-        | "mp3uk" | "muzze" | "mp3phoenix" | "vol-az" | "muzokey" | "mp3-pm" | "muzub"
-        | "zvyki" => Some("/search?q={q}"),
+/// Search URLs worth trying for a catalogue, best guess first.
+///
+/// Most of these engines accept `/search?q=`, so a generic list is tried in
+/// order and the first page that looks like a result list is used. Form
+/// discovery on the homepage is only the last resort.
+fn search_paths(id: &str) -> Vec<&'static str> {
+    let specific: Option<&'static str> = match id {
         "musify-club" => Some("/search?query={q}"),
+        "muzofond-fm" => Some("/search?q={q}"),
+        "minatrix" => Some("/search?q={q}"),
+        "zvyki" => Some("/search?q={q}"),
         _ => None,
+    };
+
+    let mut paths: Vec<&'static str> = Vec::new();
+    if let Some(path) = specific {
+        paths.push(path);
     }
+    for path in [
+        "/search?q={q}",
+        "/search/?q={q}",
+        "/poisk?q={q}",
+        "/find?q={q}",
+        "/search?text={q}",
+        "/search?search={q}",
+    ] {
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+/// Cheap "does this look like a results page" check: a 404 or a homepage has no
+/// track links and no media, a real result list has plenty.
+fn search_page_score(html: &str) -> usize {
+    let lower = html.to_ascii_lowercase();
+    let mut score = 0;
+    for needle in ["/song/", "/track/", "/music/", "/mp3/", "data-mp3", "<audio", ".mp3", "duration"] {
+        score += lower.matches(needle).count().min(25);
+    }
+    score
 }
 
 fn cache() -> &'static Mutex<HashMap<String, CachedPreflight>> {
@@ -415,31 +446,51 @@ pub async fn search_catalog(source_id: String, query: String) -> Result<CatalogS
     // robots file means no rules, and the search still gets a chance.
     let robots = fetch_robots(&client, site).await.unwrap_or_default();
 
-    // 1) Direct template first: no form scraping, no guessing of parameter names.
-    if let Some(template) = search_template(&site.id) {
-        let encoded = query
-            .bytes()
-            .map(|byte| match byte {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (byte as char).to_string(),
-                _ => format!("%{:02X}", byte),
-            })
-            .collect::<String>();
-        if let Ok(template_url) =
-            Url::parse(&format!("{}{}", site.origin, template.replace("{q}", &encoded)))
-        {
-            if robots_allows(&robots, template_url.path()) {
-                if let Ok((page_url, html)) =
-                    fetch_search_page(&client, template_url, Method::GET, &[], site).await
-                {
-                    if html.len() > 2_000 {
-                        return Ok(CatalogSearchPayload { source_id, page_url, html });
-                    }
-                }
-            }
+    // 1) Direct search URLs first: no form scraping, no guessing of parameter names.
+    let encoded = query
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (byte as char).to_string(),
+            _ => format!("%{:02X}", byte),
+        })
+        .collect::<String>();
+
+    let started = Instant::now();
+    let mut best: Option<(usize, CatalogSearchPayload)> = None;
+    let deadline = started + Duration::from_secs(5);
+    for path in search_paths(&site.id) {
+        if Instant::now() > deadline {
+            break;
+        }
+        let Ok(candidate) = Url::parse(&format!("{}{}", site.origin, path.replace("{q}", &encoded))) else {
+            continue;
+        };
+        if !robots_allows(&robots, candidate.path()) {
+            continue;
+        }
+        let Ok((page_url, html)) = fetch_search_page(&client, candidate, Method::GET, &[], site).await else {
+            continue;
+        };
+        if html.len() < 400 {
+            continue;
+        }
+        let score = search_page_score(&html);
+        if score >= 3 {
+            return Ok(CatalogSearchPayload { source_id, page_url, html });
+        }
+        if best.as_ref().map(|(previous, _)| score > *previous).unwrap_or(true) {
+            best = Some((score, CatalogSearchPayload { source_id: source_id.clone(), page_url, html }));
         }
     }
+    if let Some((_, payload)) = best {
+        return Ok(payload);
+    }
 
-    // 2) Fall back to discovering the site's own search form.
+    // 2) Fall back to discovering the site's own search form — but a source that
+    //    already burned its budget must not make the whole sweep wait for it.
+    if started.elapsed() > Duration::from_secs(7) {
+        return Err("Источник не ответил вовремя.".to_string());
+    }
     let cached_preflight = {
         let mut cache_guard = cache()
             .lock()

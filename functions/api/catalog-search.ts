@@ -171,6 +171,48 @@ function buildFormRequest(html: string, base: string, query: string): { url: str
   return best ? { url: best.url, init: best.init } : null;
 }
 
+/**
+ * Search URLs worth trying, best guess first. Most of these engines accept
+ * `/search?q=`, so a generic list is tried in order and the first page that looks
+ * like a result list wins. Homepage form discovery is only the last resort.
+ */
+const GENERIC_SEARCH_PATHS = [
+  "/search?q={q}",
+  "/search/?q={q}",
+  "/poisk?q={q}",
+  "/find?q={q}",
+  "/search?text={q}",
+  "/search?search={q}",
+];
+
+function searchPaths(site: { id: string; searchUrl?: string }): string[] {
+  const paths: string[] = [];
+  if (site.searchUrl) paths.push(site.searchUrl);
+  for (const path of GENERIC_SEARCH_PATHS) {
+    if (!paths.includes(path)) paths.push(path);
+  }
+  return paths;
+}
+
+/**
+ * A 404 or a homepage has no track links and no media, a real result list has
+ * plenty. Used to tell a working template from a lucky 200 response.
+ */
+function searchPageScore(html: string): number {
+  const lower = html.toLowerCase();
+  let score = 0;
+  for (const needle of ["/song/", "/track/", "/music/", "/mp3/", "data-mp3", "<audio", ".mp3", "duration"]) {
+    let index = lower.indexOf(needle);
+    let count = 0;
+    while (index >= 0 && count < 25) {
+      count += 1;
+      index = lower.indexOf(needle, index + needle.length);
+    }
+    score += count;
+  }
+  return score;
+}
+
 export const onRequest = async ({ request }: { request: Request }): Promise<Response> => {
   const url = new URL(request.url);
   const sourceId = url.searchParams.get("source") ?? "";
@@ -230,26 +272,40 @@ export const onRequest = async ({ request }: { request: Request }): Promise<Resp
     // 1) A known search URL template is the fastest and most reliable path — no
     //    form scraping, no guessing of parameter names.
     let templateError: string | null = null;
-    if (site.searchUrl) {
-      const templateUrl = new URL(site.searchUrl.replace("{q}", encodeURIComponent(query)), site.origin + "/");
-      if (robotsAllows(preflight.robotsText, templateUrl.pathname)) {
-        try {
-          const direct = await readText(templateUrl.toString(), {}, requestController.signal, 4000);
-          const pageUrl = direct.response.url || templateUrl.toString();
-          // A template that returns the homepage for everything is useless.
-          const looksLikeResults = direct.text.length > 2_000 && pageUrl !== site.origin + "/";
-          if (looksLikeResults) {
-            rememberSearch(cacheKey, { pageUrl, html: direct.text });
-            return json({ sourceId, pageUrl, html: direct.text });
-          }
-        } catch (error) {
-          templateError = error instanceof Error ? error.message : "поиск недоступен";
-          // Fall through to form discovery below.
+    let best: { score: number; pageUrl: string; html: string } | null = null;
+
+    const started = Date.now();
+    const deadline = started + 5000;
+    for (const path of searchPaths(site)) {
+      if (Date.now() > deadline) break;
+      const candidate = new URL(path.replace("{q}", encodeURIComponent(query)), site.origin + "/");
+      if (!robotsAllows(preflight.robotsText, candidate.pathname)) continue;
+      try {
+        const direct = await readText(candidate.toString(), {}, requestController.signal, 4000);
+        const pageUrl = direct.response.url || candidate.toString();
+        if (direct.text.length < 400 || pageUrl === site.origin + "/") continue;
+        const score = searchPageScore(direct.text);
+        if (score >= 3) {
+          rememberSearch(cacheKey, { pageUrl, html: direct.text });
+          return json({ sourceId, pageUrl, html: direct.text });
         }
+        if (!best || score > best.score) best = { score, pageUrl, html: direct.text };
+      } catch (error) {
+        templateError = error instanceof Error ? error.message : "поиск недоступен";
+        // Try the next path, then the form below.
       }
     }
 
-    // 2) Fall back to discovering the site's own search form.
+    if (best) {
+      rememberSearch(cacheKey, { pageUrl: best.pageUrl, html: best.html });
+      return json({ sourceId, pageUrl: best.pageUrl, html: best.html });
+    }
+
+    // 2) Fall back to discovering the site's own search form — but a source that
+    //    already burned its budget must not make the whole sweep wait for it.
+    if (Date.now() - started > 7000) {
+      return json({ sourceId, error: "Источник не ответил вовремя." }, 504);
+    }
     const form = buildFormRequest(preflight.homeHtml, site.origin + "/", query);
     if (!form) {
       return json({

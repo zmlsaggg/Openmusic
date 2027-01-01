@@ -65,6 +65,12 @@ import {
 } from "./providers";
 import { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
 import { prefetchPlayableSource, resolvePlayableSource } from "./playbackResolve";
+import {
+  diagnoseCatalogSources,
+  diagnosticsToText,
+  summarizeDiagnostics,
+  type CatalogSourceDiagnostic,
+} from "./catalog/CatalogDiagnostics";
 import { CATALOG_SEARCH_SOURCES, DEFAULT_ENABLED_CATALOG_SOURCE_IDS, searchCatalogNetwork } from "./catalog/CatalogNetworkSearch";
 import { catalogAudioModeLabel } from "./catalog/siteAdapters";
 import { PopularityEngine } from "./catalog/PopularityEngine";
@@ -573,6 +579,12 @@ export default function App() {
   const [artistProfileTracks, setArtistProfileTracks] = useState<FullTrackResult[]>([]);
   const [artistProfileLoading, setArtistProfileLoading] = useState(false);
   const [enabledCatalogSources, setEnabledCatalogSources] = useState<string[]>(() => readStorage("openmusic:catalog-enabled-sources", DEFAULT_ENABLED_CATALOG_SOURCE_IDS));
+  const [sourceCheckQuery, setSourceCheckQuery] = useState("Arctic Monkeys 505");
+  const [sourceCheckRows, setSourceCheckRows] = useState<CatalogSourceDiagnostic[]>([]);
+  const [sourceCheckBusy, setSourceCheckBusy] = useState(false);
+  const [sourceCheckProgress, setSourceCheckProgress] = useState("");
+  const [sourceCheckSummary, setSourceCheckSummary] = useState("");
+  const [sourceCheckNotice, setSourceCheckNotice] = useState("");
   const [jamendoConfigVersion, setJamendoConfigVersion] = useState(0);
   const [profileName, setProfileName] = useState<string>(() => readStorage("openmusic:profile-name", "Гость"));
   const [releaseUpdate, setReleaseUpdate] = useState<ReleaseUpdate | null>(null);
@@ -1607,6 +1619,48 @@ export default function App() {
     if (setJamendoClientId(jamendoSettingsInput)) {
       setJamendoConfigVersion((version) => version + 1);
       setJamendoSettingsInput("");
+    }
+  }
+
+  /**
+   * Ask every enabled catalogue for the same track and show what each one really
+   * returned: a file in the markup, a track page that publishes one, cards
+   * without audio, or a refusal. This is the only honest answer to "does it take
+   * audio from my sources?".
+   */
+  async function runCatalogSourceCheck(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const query = sourceCheckQuery.trim();
+    if (query.length < 2 || sourceCheckBusy) return;
+
+    const targets = enabledCatalogSources.length ? enabledCatalogSources : DEFAULT_ENABLED_CATALOG_SOURCE_IDS;
+    setSourceCheckBusy(true);
+    setSourceCheckRows([]);
+    setSourceCheckSummary("");
+    setSourceCheckNotice("");
+    setSourceCheckProgress("0 / " + targets.length);
+
+    try {
+      const rows = await diagnoseCatalogSources(query, catalogAggregatorRef.current, targets, {
+        onProgress: (done, total) => setSourceCheckProgress(done + " / " + total),
+      });
+      setSourceCheckRows(rows);
+      setSourceCheckSummary(summarizeDiagnostics(rows));
+    } catch (error) {
+      setSourceCheckNotice(error instanceof Error ? error.message : "Проверка не удалась.");
+    } finally {
+      setSourceCheckBusy(false);
+      setSourceCheckProgress("");
+    }
+  }
+
+  async function copySourceCheckReport() {
+    const text = diagnosticsToText(sourceCheckQuery.trim(), sourceCheckRows);
+    try {
+      await navigator.clipboard.writeText(text);
+      setSourceCheckNotice("Отчёт скопирован.");
+    } catch {
+      setSourceCheckNotice(text);
     }
   }
 
@@ -2974,6 +3028,43 @@ export default function App() {
                       </div>
                     </details>
                   </div>
+
+                  <form className="source-check-form" onSubmit={runCatalogSourceCheck}>
+                    <label className="settings-field">
+                      <span>Проверка источников: что реально отдаёт аудио</span>
+                      <input
+                        type="text"
+                        value={sourceCheckQuery}
+                        onChange={(event) => setSourceCheckQuery(event.target.value)}
+                        placeholder="Исполнитель и трек"
+                      />
+                    </label>
+                    <button className="primary-button" type="submit" disabled={sourceCheckBusy || sourceCheckQuery.trim().length < 2}>
+                      {sourceCheckBusy ? "Проверяем " + sourceCheckProgress : "Проверить"}
+                    </button>
+                  </form>
+
+                  {sourceCheckSummary && (
+                    <div className="source-check-summary">
+                      <span>{sourceCheckSummary}</span>
+                      <button type="button" className="ghost-button" onClick={() => void copySourceCheckReport()}>Скопировать отчёт</button>
+                    </div>
+                  )}
+                  {sourceCheckNotice && <p className="source-check-notice">{sourceCheckNotice}</p>}
+
+                  {sourceCheckRows.length > 0 && (
+                    <ul className="source-check-list">
+                      {sourceCheckRows.map((row) => (
+                        <li className={"source-check-row state-" + row.state} key={row.sourceId}>
+                          <span className="source-check-dot" />
+                          <div>
+                            <strong>{row.name}</strong>
+                            <small>{row.host} · {row.detail}</small>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
 
                 <div className="settings-subsection">

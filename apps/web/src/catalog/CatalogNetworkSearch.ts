@@ -82,7 +82,7 @@ export type CatalogNetworkSearchResult = {
   failures: Array<{ providerId: "catalog-site"; message: string }>;
 };
 
-type ParsedSourceResult = {
+export type ParsedSourceResult = {
   sourceId: string;
   tracks: ImportedTrack[];
   skipped: boolean;
@@ -98,7 +98,7 @@ type CatalogPayload = {
   error?: string;
 };
 
-async function searchOneCatalog(
+export async function searchOneCatalog(
   sourceId: string,
   query: string,
   aggregator: CatalogAggregatorService,
