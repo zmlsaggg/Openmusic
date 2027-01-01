@@ -28,16 +28,19 @@ The desktop build additionally passes `--autoplay-policy=no-user-gesture-require
 
 ## 3. Catalogue pages become our player
 
-Catalogue search and imports return pages, not streams. `apps/web/src/playbackResolve.ts` turns such a track into playback with two sweeps running at the same time:
+Catalogue search and imports return pages, not streams. `apps/web/src/playbackResolve.ts` turns such a track into playback with three sweeps running at the same time:
 
 1. **providers** — Audius, Openverse, Internet Archive, ccMixter, Jamendo, connected servers, YouTube (when configured);
-2. **catalogues** — every enabled site is searched, its markup parsed for a publicly declared audio file (`audio[src]`, `data-mp3`, `data-file`, `.mp3` links, player config in the card).
+2. **catalogues** — every enabled site is searched with a direct search URL (`/search?q=…`) and, only as a fallback, by discovering the site's own search form. The markup is parsed for a publicly declared audio file (`audio[src]`, `data-mp3`, `data-file`, `.mp3` links, player config in the card);
+3. **track pages** — when a search result only links to a track page, that page is read (`/api/catalog-page` on the web, the `fetch_catalog_page` command in packaged builds) and the file its own player publishes is used. The page must contain the requested artist and title before its file is trusted, so a cover, a remix or unrelated noise is rejected rather than played.
 
-Both sweeps feed one queue. Candidates are scored against the request (0.62 for catalogue hits, 0.74 for providers), verified with a muted metadata probe in parallel batches of four, and the **first candidate that opens wins** — the listener never waits for the slowest source. Probe results are memoized, so a dead URL is never retried.
+All three sweeps feed one queue. Candidates are scored against the request (0.62 for catalogue hits, 0.74 for providers), verified with a muted metadata probe in parallel batches of four, and the **first candidate that opens wins** — the listener never waits for the slowest source. Probe results are memoized, so a dead URL is never retried.
 
-Hits are cached for 20 minutes and misses for 3; the wave prefetches the next three candidates while the current track plays, so most transitions are instant.
+Hits are cached for 20 minutes and misses for 45 seconds — long enough to absorb a double tap, short enough that pressing play again really retries every source. The wave prefetches the next three candidates while the current track plays, so most transitions are instant.
 
-Only when neither sweep finds anything playable does the player show the source panel, with the original page and a YouTube search.
+Every "no stream of its own" path goes through the same resolver: chart rows, search hits, imported catalogue tracks and the wave. Only when all three sweeps find nothing playable does the player show the source panel, with the original page and a YouTube search.
+
+Both transports are restricted: only hosts from the catalogue allowlist, `robots.txt` respected, same-host redirects only, ≤2.5 MB and ≤8 s per page. A blocked `robots.txt` or a broken homepage never takes a source down — it only loses the form fallback.
 
 ## 4. Wave playback
 

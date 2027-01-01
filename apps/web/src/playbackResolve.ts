@@ -5,7 +5,9 @@
  *   1. the audio providers (Audius, Openverse, Internet Archive, ccMixter,
  *      Jamendo, connected servers, YouTube when configured);
  *   2. the catalogue network — every enabled site is searched and its markup
- *      parsed for a publicly declared audio file.
+ *      parsed for a publicly declared audio file;
+ *   3. the track pages that a catalogue only links to, read for the file their
+ *      own player uses (verified against the requested artist and title).
  *
  * Candidates are matched, verified with a muted metadata probe and the first one
  * that actually opens is returned immediately. The listener never waits for the
@@ -25,6 +27,8 @@ import { scoreTrackMatch } from "./catalog/trackMatching";
 import { searchCatalogNetwork } from "./catalog/CatalogNetworkSearch";
 import type { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
 import { markAudioDead, probeAudioUrl } from "./playability";
+import { fetchCatalogPage } from "./catalog/catalogPage";
+import { extractAudioUrlFromHtml, pagePlainText } from "./catalog/declaredAudio";
 
 export type ResolveOptions = {
   signal?: AbortSignal;
@@ -51,14 +55,17 @@ export type SourceResolution = {
 };
 
 const HIT_TTL_MS = 20 * 60 * 1000;
-const MISS_TTL_MS = 3 * 60 * 1000;
+/** A miss is only remembered briefly: the next tap should really try again. */
+const MISS_TTL_MS = 45 * 1000;
 const MAX_ENTRIES = 200;
 /** Catalogue cards are site-ranked, so a slightly softer score is fine there. */
 const CATALOG_MATCH_THRESHOLD = 0.62;
 const PROVIDER_MATCH_THRESHOLD = 0.74;
 const PROBE_BATCH = 4;
-const MAX_PROBES = 10;
+const MAX_PROBES = 16;
 const MAX_POOL = 24;
+/** Track pages worth opening per query; the top matches only. */
+const MAX_PAGE_CANDIDATES = 6;
 
 const cache = new Map<string, { at: number; entry: SourceResolution }>();
 const inFlight = new Map<string, Promise<SourceResolution>>();
@@ -84,6 +91,31 @@ function writeCache(key: string, entry: SourceResolution): void {
     if (oldest) cache.delete(oldest[0]);
   }
   cache.set(key, { at: Date.now(), entry });
+}
+
+function foldText(value: string): string {
+  return value
+    .toLocaleLowerCase()
+    .replace(/ё/g, "е")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * A track page must look like the requested track before its file is used: the
+ * search result that linked here may be a cover, a remix or unrelated noise.
+ */
+function pageMatchesRequest(pageText: string, artist: string, title: string): boolean {
+  const haystack = foldText(pageText);
+  const titleTokens = foldText(title).split(" ").filter((token) => token.length > 1);
+  if (!titleTokens.length) return false;
+  if (titleTokens.some((token) => !haystack.includes(token))) return false;
+
+  const artistTokens = foldText(artist).split(" ").filter((token) => token.length > 1);
+  if (!artistTokens.length) return true;
+  const hits = artistTokens.filter((token) => haystack.includes(token)).length;
+  return hits / artistTokens.length >= 0.6;
 }
 
 type Candidate = {
@@ -194,6 +226,35 @@ export async function resolvePlayableSource(
         notify();
       });
 
+    const sweepTrackPages = async (pages: FullTrackResult[]): Promise<void> => {
+      const resolved = await Promise.all(
+        pages.map(async (track): Promise<FullTrackResult | null> => {
+          const pageUrl = track.sourceUrl || track.streamUrl;
+          if (!pageUrl) return null;
+          const page = await fetchCatalogPage(pageUrl, options.signal);
+          if (!page) return null;
+          if (!pageMatchesRequest(pagePlainText(page.html), artist, title)) return null;
+          const audioUrl = extractAudioUrlFromHtml(page.html, page.pageUrl);
+          if (!audioUrl) return null;
+          return {
+            ...track,
+            id: track.id + ":file",
+            providerName: track.providerName.replace("оригинальный плеер", "прямой поток"),
+            streamUrl: audioUrl,
+            playbackKind: "audio",
+            sourceUrl: page.pageUrl,
+            tags: [...track.tags, "catalog-page"],
+          };
+        }),
+      );
+      push(
+        resolved
+          .filter((track): track is FullTrackResult => Boolean(track))
+          .map((track) => describeCandidate(track, 0))
+          .filter((candidate): candidate is Candidate => Boolean(candidate)),
+      );
+    };
+
     const sweepCatalogues = options.aggregator
       ? searchCatalogNetwork(
           term,
@@ -203,15 +264,29 @@ export async function resolvePlayableSource(
         )
         .then((result) => {
           const matched = result.tracks
-            .filter((track) => (track.playbackKind ?? "audio") !== "site")
             .filter((track) => scoreTrackMatch(term, track) >= CATALOG_MATCH_THRESHOLD)
             .sort((first, second) => scoreTrackMatch(term, second) - scoreTrackMatch(term, first));
-          catalogCandidates = matched.length;
+          const audio = matched.filter((track) => (track.playbackKind ?? "audio") !== "site");
+          catalogCandidates = audio.length;
           push(
-            matched
+            audio
               .map((track) => describeCandidate(track, isEmbed(track) ? 1 : 0))
               .filter((candidate): candidate is Candidate => Boolean(candidate)),
           );
+
+          // Cards that only link to a track page: read the page and take the file
+          // its own player publishes. This is a third sweep, running in parallel
+          // with the provider probes, so a win here still arrives fast.
+          const pages = matched
+            .filter((track) => track.playbackKind === "site")
+            .slice(0, MAX_PAGE_CANDIDATES);
+          if (pages.length) {
+            openSweeps += 1;
+            void sweepTrackPages(pages).finally(() => {
+              openSweeps -= 1;
+              notify();
+            });
+          }
         })
         .catch(() => undefined)
         .finally(() => {

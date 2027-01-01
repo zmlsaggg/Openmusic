@@ -1,65 +1,4 @@
-type CatalogSite = { id: string; origin: string; host: string };
-
-const SITES: CatalogSite[] = [
-  { id: "mp3party", origin: "https://mp3party.net", host: "mp3party.net" },
-  { id: "vipmuz-net", origin: "https://vipmuz.net", host: "vipmuz.net" },
-  { id: "vipmuzic", origin: "https://vipmuzic.ru", host: "vipmuzic.ru" },
-  { id: "muzsky", origin: "https://muzsky.net", host: "muzsky.net" },
-  { id: "muzfrog", origin: "https://one.muzfrog.com", host: "muzfrog.com" },
-  { id: "muzbab", origin: "https://one.muzbab.net", host: "muzbab.net" },
-  { id: "mp3teka", origin: "https://mp3teka.com", host: "mp3teka.com" },
-  { id: "soundtivo", origin: "https://soundtivo.com", host: "soundtivo.com" },
-  { id: "audset", origin: "https://audset.ru", host: "audset.ru" },
-  { id: "tunemir", origin: "https://tunemir.com", host: "tunemir.com" },
-  { id: "hitmo", origin: "https://hitmo.club", host: "hitmo.club" },
-  { id: "muzfine", origin: "https://muzfine.net", host: "muzfine.net" },
-  { id: "zzz-fm", origin: "https://zzz.fm", host: "zzz.fm" },
-  { id: "zunor", origin: "https://zunor.net", host: "zunor.net" },
-  { id: "musify-club", origin: "https://musify.club", host: "musify.club" },
-  { id: "mp3uk", origin: "https://mp3uk.net", host: "mp3uk.net" },
-  { id: "muzze", origin: "https://muzze.net", host: "muzze.net" },
-  { id: "mp3phoenix", origin: "https://mp3phoenix.net", host: "mp3phoenix.net" },
-  { id: "vol-az", origin: "https://vol.az", host: "vol.az" },
-  { id: "muzokey", origin: "https://muzokey.net", host: "muzokey.net" },
-  { id: "mp3-pm", origin: "https://mp3.pm", host: "mp3.pm" },
-  { id: "muzub", origin: "https://muzub.net", host: "muzub.net" },
-
-  { id: "zvyki", origin: "https://zvyki.com", host: "zvyki.com" },
-  { id: "soundloud", origin: "https://soundloud.net", host: "soundloud.net" },
-  { id: "muzpops", origin: "https://muzpops.net", host: "muzpops.net" },
-  { id: "muz-top", origin: "https://muz-top.me", host: "muz-top.me" },
-  { id: "trekua", origin: "https://trekua.com", host: "trekua.com" },
-  { id: "muz-moscow", origin: "https://muz.moscow", host: "muz.moscow" },
-  { id: "minatrix", origin: "https://minatrix.fm", host: "minatrix.fm" },
-  { id: "ezov", origin: "https://ezov.net", host: "ezov.net" },
-  { id: "muzreload", origin: "https://muzreload.com", host: "muzreload.com" },
-  { id: "rivrox", origin: "https://rivrox.com", host: "rivrox.com" },
-  { id: "mixfolder", origin: "https://mixfolder.com", host: "mixfolder.com" },
-  { id: "showbiza", origin: "https://showbiza.com", host: "showbiza.com" },
-  { id: "audiomack", origin: "https://audiomack.com", host: "audiomack.com" },
-  { id: "hearthis", origin: "https://hearthis.at", host: "hearthis.at" },
-  { id: "mixcloud", origin: "https://mixcloud.com", host: "mixcloud.com" },
-  { id: "hasenchat", origin: "https://hasenchat.com", host: "hasenchat.com" },
-  { id: "the-wave", origin: "https://thewave-music.com", host: "thewave-music.com" },
-  { id: "dogmazic", origin: "https://dogmazic.net", host: "dogmazic.net" },
-
-  { id: "izvuch", origin: "https://i.zvuch.com", host: "i.zvuch.com" },
-  { id: "muzmos", origin: "https://muzmos.org", host: "muzmos.org" },
-  { id: "muzofond-fm", origin: "https://muzofond.fm", host: "muzofond.fm" },
-  { id: "vkmusic", origin: "https://vkmusic.me", host: "vkmusic.me" },
-  { id: "mp3kino", origin: "https://mp3kino.net", host: "mp3kino.net" },
-  { id: "mp3ru", origin: "https://mp3.ru", host: "mp3.ru" },
-  { id: "vip-music", origin: "https://vip-music.net", host: "vip-music.net" },
-  { id: "top-hit-ua", origin: "https://top-hit.org.ua", host: "top-hit.org.ua" },
-  { id: "allmp3", origin: "https://allmp3.in", host: "allmp3.in" },
-  { id: "mp3mag", origin: "https://mp3mag.net", host: "mp3mag.net" },
-  { id: "free-music-ws", origin: "https://free-music.ws", host: "free-music.ws" },
-  { id: "mp3park", origin: "https://mp3park.net", host: "mp3park.net" },
-  { id: "music-fc", origin: "https://music-fc.ru", host: "music-fc.ru" },
-
-  { id: "lyrics-pesni", origin: "https://lyrics-pesni.com", host: "lyrics-pesni.com" },
-  { id: "drivemusic", origin: "https://drivemusic.club", host: "drivemusic.club" },
-];
+import { CATALOG_SITES } from "./_catalog-sites";
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -124,8 +63,9 @@ async function fetchText(
       ...init,
       redirect: "follow",
       headers: {
-        "User-Agent": "OpenMusicCatalogSearch/0.1 (+https://github.com/zmlsaggg/Openmusic)",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36",
         "Accept": "text/html,application/xhtml+xml",
+        "Accept-Language": "ru,en;q=0.8",
         ...(init.headers ?? {}),
       },
       signal: controller.signal,
@@ -154,7 +94,7 @@ async function readText(
   const type = response.headers.get("content-type") ?? "";
   if (type && !/text\/html|application\/xhtml\+xml/i.test(type)) throw new Error("Источник вернул не HTML");
   const declaredLength = Number(response.headers.get("content-length") ?? 0);
-  if (declaredLength > 1_500_000 || text.length > 1_500_000) throw new Error("Страница слишком большая");
+  if (declaredLength > 2_500_000 || text.length > 2_500_000) throw new Error("Страница слишком большая");
   return { response, text };
 }
 
@@ -235,7 +175,7 @@ export const onRequest = async ({ request }: { request: Request }): Promise<Resp
   const url = new URL(request.url);
   const sourceId = url.searchParams.get("source") ?? "";
   const query = (url.searchParams.get("q") ?? "").trim().slice(0, 120);
-  const site = SITES.find((item) => item.id === sourceId);
+  const site = CATALOG_SITES.find((item) => item.id === sourceId);
   if (!site) return json({ error: "Unknown or unsupported catalog source." }, 404);
   if (query.length < 2) return json({ error: "Search query must contain at least two characters." }, 400);
 
@@ -257,28 +197,27 @@ export const onRequest = async ({ request }: { request: Request }): Promise<Resp
     if (!preflight || preflight.expiresAt <= Date.now()) {
       // robots.txt and the search form are independent. Fetch them concurrently
       // once per warm Worker isolate rather than paying both round trips on every keystroke.
+      // Neither robots.txt nor the homepage may take a whole source down: a
+      // blocked robots file means "no rules", a broken homepage only costs the
+      // form fallback (the search template does not need it).
       const [robotsResult, home] = await Promise.all([
         fetchText(origin.origin + "/robots.txt", {
-          headers: { "User-Agent": "OpenMusicCatalogSearch/0.1 (+https://github.com/zmlsaggg/Openmusic)" },
-        }, requestController.signal, 1800),
-        readText(site.origin + "/", {}, requestController.signal, 2600),
+          headers: { "Accept": "text/plain,*/*;q=0.5" },
+        }, requestController.signal, 1800).catch(() => null),
+        readText(site.origin + "/", {}, requestController.signal, 2600).catch(() => null),
       ]);
 
       let robotsText = "";
-      if (robotsResult.response.ok) {
+      if (robotsResult?.response.ok) {
         const robotsUrl = new URL(robotsResult.response.url || origin.origin + "/robots.txt");
-        if (robotsUrl.hostname !== origin.hostname && !robotsUrl.hostname.endsWith("." + origin.hostname)) {
-          throw new Error("Редирект robots.txt на другой домен заблокирован");
-        }
-        robotsText = robotsResult.text.slice(0, 100_000);
-      } else if (robotsResult.response.status !== 404 && robotsResult.response.status !== 410) {
-        throw new Error("Не удалось проверить robots.txt; источник пропущен.");
+        const sameHost = robotsUrl.hostname === origin.hostname || robotsUrl.hostname.endsWith("." + origin.hostname);
+        if (sameHost) robotsText = robotsResult.text.slice(0, 100_000);
       }
 
       preflight = {
         expiresAt: Date.now() + 5 * 60_000,
         robotsText,
-        homeHtml: home.text,
+        homeHtml: home?.text ?? "",
       };
       PREFLIGHT_CACHE.set(sourceId, preflight);
       while (PREFLIGHT_CACHE.size > 40) {
@@ -288,9 +227,37 @@ export const onRequest = async ({ request }: { request: Request }): Promise<Resp
       }
     }
 
+    // 1) A known search URL template is the fastest and most reliable path — no
+    //    form scraping, no guessing of parameter names.
+    let templateError: string | null = null;
+    if (site.searchUrl) {
+      const templateUrl = new URL(site.searchUrl.replace("{q}", encodeURIComponent(query)), site.origin + "/");
+      if (robotsAllows(preflight.robotsText, templateUrl.pathname)) {
+        try {
+          const direct = await readText(templateUrl.toString(), {}, requestController.signal, 4000);
+          const pageUrl = direct.response.url || templateUrl.toString();
+          // A template that returns the homepage for everything is useless.
+          const looksLikeResults = direct.text.length > 2_000 && pageUrl !== site.origin + "/";
+          if (looksLikeResults) {
+            rememberSearch(cacheKey, { pageUrl, html: direct.text });
+            return json({ sourceId, pageUrl, html: direct.text });
+          }
+        } catch (error) {
+          templateError = error instanceof Error ? error.message : "поиск недоступен";
+          // Fall through to form discovery below.
+        }
+      }
+    }
+
+    // 2) Fall back to discovering the site's own search form.
     const form = buildFormRequest(preflight.homeHtml, site.origin + "/", query);
     if (!form) {
-      return json({ sourceId, error: "Не удалось обнаружить доступную HTML-форму поиска на сайте." }, 422);
+      return json({
+        sourceId,
+        error: templateError
+          ? "Источник недоступен: " + templateError
+          : "Не удалось обнаружить доступную HTML-форму поиска на сайте.",
+      }, 422);
     }
     const searchPath = new URL(form.url).pathname;
     if (!robotsAllows(preflight.robotsText, searchPath)) {

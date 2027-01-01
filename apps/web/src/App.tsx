@@ -1533,6 +1533,24 @@ export default function App() {
   }
 
   /**
+   * Resolve a track that has no stream of its own. Providers and catalogues are
+   * swept in parallel and the first verified stream wins, so a chart row or a
+   * search hit plays from the same pipeline as the wave.
+   */
+  async function resolveFullTrack(artist: string, title: string): Promise<FullTrackResult | null> {
+    try {
+      const resolution = await resolvePlayableSource(artist, title, {
+        aggregator: catalogAggregatorRef.current,
+        catalogSourceIds: enabledCatalogSources,
+      });
+      if (resolution.results) setProviderResults(resolution.results);
+      return resolution.track;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Play a catalogue/recommendation track. Playback never navigates: the search
    * page keeps whatever the listener typed, and the wave stays on the wave.
    */
@@ -1553,7 +1571,8 @@ export default function App() {
     }
 
     const chartEntry = chartTrackById.get(track.id);
-    const term = chartEntry ? chartEntry.artist + " " + chartEntry.title : track.artist + " " + track.title;
+    const artistName = chartEntry?.artist ?? track.artist;
+    const titleName = chartEntry?.title ?? track.title;
     setSelectedTrackId(track.id);
     setSelectedVariantId(track.variants[0]?.id ?? "");
     setRecentIds((items) => [track.id, ...items.filter((id) => id !== track.id)].slice(0, 40));
@@ -1563,20 +1582,16 @@ export default function App() {
     setStreamStatus("connecting");
     setStreamMessage("Ищем полную версию: " + track.title);
 
-    try {
-      const result = await searchFullTrackSources(term);
-      setProviderResults(result);
-      const candidate = findBestTrackMatchForQuery(term, filterAutoPlayableResults(result.tracks));
-      if (candidate) {
-        await playFullTrack(candidate, result.tracks);
-        return;
-      }
-    } catch {
-      // Fall through to the message below.
+    const resolved = await resolveFullTrack(artistName, titleName);
+    if (resolved) {
+      await playFullTrack(resolved, [resolved]);
+      return;
     }
 
     setStreamStatus("error");
-    setStreamMessage("Полной записи не нашлось ни у провайдеров, ни в каталогах. Подключи ключ YouTube в профиле — тогда найдётся почти всё.");
+    setStreamMessage(
+      "Полной записи не нашлось ни у провайдеров, ни в каталогах. Проверь источники в профиле или открой трек на странице каталога.",
+    );
   }
 
   function addFullTrackToQueue(track: FullTrackResult) {
@@ -1827,10 +1842,9 @@ export default function App() {
         return;
       }
 
-      const result = await searchFullTrackSources(track.artist + " " + track.title);
-      const match = findBestTrackMatchForQuery(track.artist + " " + track.title, filterAutoPlayableResults(result.tracks));
-      if (match) {
-        await playFullTrack(match, result.tracks);
+      const resolved = await resolveFullTrack(track.artist, track.title);
+      if (resolved) {
+        await playFullTrack(resolved, [resolved]);
         countImportedPlay(track.id);
       } else {
         const catalogPage = track.sources.find((source) =>
@@ -1914,19 +1928,12 @@ export default function App() {
     setStreamMessage("Ищем полный поток: " + entry.title);
     beginPlaybackWatch(trackId);
 
-    const term = entry.artist + " " + entry.title;
-    try {
-      const result = await searchFullTrackSources(term);
-      setProviderResults(result);
-      // Only full-length sources are auto-played: a 30-second preview or a page
-      // that has to be opened in a browser is not playback.
-      const candidate = findBestTrackMatchForQuery(term, filterAutoPlayableResults(result.tracks));
-      if (candidate) {
-        await playFullTrack(candidate, result.tracks);
-        return;
-      }
-    } catch {
-      // An error here only means "no full stream found"; reported below.
+    // Providers and catalogues are swept together; only a verified full-length
+    // stream is auto-played, never a 30-second preview or a page to open.
+    const resolved = await resolveFullTrack(entry.artist, entry.title);
+    if (resolved) {
+      await playFullTrack(resolved, [resolved]);
+      return;
     }
 
     setStreamStatus("error");

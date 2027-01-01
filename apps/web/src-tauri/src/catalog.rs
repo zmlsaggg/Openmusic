@@ -95,6 +95,19 @@ struct CachedPreflight {
 
 static PREFLIGHT_CACHE: OnceLock<Mutex<HashMap<String, CachedPreflight>>> = OnceLock::new();
 
+/// Known search URLs per catalogue. Scraping a homepage for a form misses a lot
+/// of templates, so a direct GET is tried first and form discovery is the fallback.
+fn search_template(id: &str) -> Option<&'static str> {
+    match id {
+        "mp3party" | "vipmuz-net" | "vipmuzic" | "muzsky" | "muzfrog" | "muzbab" | "mp3teka"
+        | "soundtivo" | "audset" | "tunemir" | "hitmo" | "muzfine" | "zzz-fm" | "zunor"
+        | "mp3uk" | "muzze" | "mp3phoenix" | "vol-az" | "muzokey" | "mp3-pm" | "muzub"
+        | "zvyki" => Some("/search?q={q}"),
+        "musify-club" => Some("/search?query={q}"),
+        _ => None,
+    }
+}
+
 fn cache() -> &'static Mutex<HashMap<String, CachedPreflight>> {
     PREFLIGHT_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -107,7 +120,7 @@ fn host_matches(actual: &str, expected: &str) -> bool {
 fn build_client(site: CatalogSite) -> Result<Client, String> {
     let allowed_host = site.host.to_string();
     Client::builder()
-        .user_agent("OpenMusicCatalogSearch/0.2 (+https://github.com/zmlsaggg/Openmusic)")
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36")
         .timeout(Duration::from_secs(5))
         .redirect(Policy::custom(move |attempt| {
             if attempt.previous().len() >= 4 {
@@ -140,7 +153,9 @@ async fn read_bounded(response: reqwest::Response, limit: usize) -> Result<Strin
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-async fn fetch_preflight(client: &Client, site: CatalogSite) -> Result<CachedPreflight, String> {
+/// robots.txt alone. Search templates are tried with just this, so a source does
+/// not pay for a homepage download it will never parse.
+async fn fetch_robots(client: &Client, site: CatalogSite) -> Result<String, String> {
     let origin = Url::parse(site.origin).map_err(|error| format!("Некорректный адрес источника: {error}"))?;
     let robots_url = origin
         .join("/robots.txt")
@@ -166,6 +181,12 @@ async fn fetch_preflight(client: &Client, site: CatalogSite) -> Result<CachedPre
     } else {
         return Err(format!("robots.txt ответил HTTP {robots_status}."));
     };
+
+    Ok(robots)
+}
+
+async fn fetch_preflight(client: &Client, site: CatalogSite) -> Result<CachedPreflight, String> {
+    let robots = fetch_robots(client, site).await?;
 
     let home_response = client
         .get(site.origin)
@@ -389,7 +410,37 @@ pub async fn search_catalog(source_id: String, query: String) -> Result<CatalogS
         .ok_or_else(|| "Неизвестный каталог.".to_string())?;
 
     let client = build_client(site)?;
-    let preflight = {
+
+    // A blocked or broken robots.txt must not take the whole source down: no
+    // robots file means no rules, and the search still gets a chance.
+    let robots = fetch_robots(&client, site).await.unwrap_or_default();
+
+    // 1) Direct template first: no form scraping, no guessing of parameter names.
+    if let Some(template) = search_template(&site.id) {
+        let encoded = query
+            .bytes()
+            .map(|byte| match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (byte as char).to_string(),
+                _ => format!("%{:02X}", byte),
+            })
+            .collect::<String>();
+        if let Ok(template_url) =
+            Url::parse(&format!("{}{}", site.origin, template.replace("{q}", &encoded)))
+        {
+            if robots_allows(&robots, template_url.path()) {
+                if let Ok((page_url, html)) =
+                    fetch_search_page(&client, template_url, Method::GET, &[], site).await
+                {
+                    if html.len() > 2_000 {
+                        return Ok(CatalogSearchPayload { source_id, page_url, html });
+                    }
+                }
+            }
+        }
+    }
+
+    // 2) Fall back to discovering the site's own search form.
+    let cached_preflight = {
         let mut cache_guard = cache()
             .lock()
             .map_err(|_| "Кэш каталога временно недоступен.".to_string())?;
@@ -405,7 +456,7 @@ pub async fn search_catalog(source_id: String, query: String) -> Result<CatalogS
         }
     };
 
-    let preflight = match preflight {
+    let preflight = match cached_preflight {
         Some(value) => value,
         None => {
             let value = fetch_preflight(&client, site).await?;
@@ -434,6 +485,85 @@ pub async fn search_catalog(source_id: String, query: String) -> Result<CatalogS
     })
 }
 
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogPagePayload {
+    page_url: String,
+    html: String,
+}
+
+/// Read one catalogue page (a track page, not a search page) so the client can
+/// pull the audio file that the search results only link to.
+#[tauri::command]
+pub async fn fetch_catalog_page(url: String) -> Result<CatalogPagePayload, String> {
+    let parsed = Url::parse(url.trim()).map_err(|error| format!("Некорректная ссылка: {error}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("Разрешены только http/https ссылки.".to_string());
+    }
+    let host = parsed.host_str().unwrap_or_default().to_string();
+    let site = SITES
+        .iter()
+        .find(|site| host_matches(&host, site.host))
+        .copied()
+        .ok_or_else(|| "Этот хост не входит в список источников.".to_string())?;
+
+    let client = Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36 OpenMusic/0.1")
+        .timeout(Duration::from_secs(8))
+        .redirect(Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 4 {
+                return attempt.stop();
+            }
+            match attempt.url().host_str() {
+                Some(candidate) if host_matches(candidate, site.host) => attempt.follow(),
+                _ => attempt.stop(),
+            }
+        }))
+        .build()
+        .map_err(|error| format!("Не удалось создать HTTP-клиент: {error}"))?;
+
+    // Only robots.txt is needed here; a broken homepage must not block a page read.
+    let robots = fetch_robots(&client, site).await.unwrap_or_default();
+    if !robots_allows(&robots, parsed.path()) {
+        return Err("Страница запрещена правилами robots.txt этого сайта.".to_string());
+    }
+
+    let response = client
+        .get(parsed.clone())
+        .header("Accept", "text/html,application/xhtml+xml")
+        .header("Accept-Language", "ru,en;q=0.8")
+        .send()
+        .await
+        .map_err(|error| format!("Сайт недоступен: {error}"))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Сайт ответил HTTP {}.", response.status()));
+    }
+    let page_url = response.url().clone();
+    if !host_matches(page_url.host_str().unwrap_or_default(), site.host) {
+        return Err("Редирект на другой домен заблокирован.".to_string());
+    }
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !content_type.is_empty()
+        && !content_type.contains("text/html")
+        && !content_type.contains("application/xhtml+xml")
+    {
+        return Err("Страница не является HTML.".to_string());
+    }
+
+    let html = read_bounded(response, 2_500_000).await?;
+    if html.trim().is_empty() {
+        return Err("Сайт вернул пустую страницу.".to_string());
+    }
+
+    Ok(CatalogPagePayload { page_url: page_url.to_string(), html })
+}
 
 #[tauri::command]
 pub async fn search_ccmixter(query: String) -> Result<String, String> {

@@ -148,6 +148,9 @@ async function searchOneCatalog(
 
   // Per-site audio check: a page that parsed into cards but exposes no player,
   // no media links and no licensed file would only produce silent tracks.
+  // Exception: pages that link to their own track pages. Those files are read one
+  // hop later (see `resolvePlayableSource`), so the search result is only a link
+  // until then — but it is a real path to sound, not a dead end.
   const adapter = getCatalogAdapter(
     sourceId,
     safeHost(payload.pageUrl),
@@ -157,11 +160,47 @@ async function searchOneCatalog(
     track.sources.some((source) => Boolean(source.mediaUrl)),
   ).length;
   const probe = probeCatalogAudio(payload.html, adapter, licensedAudioCount);
-  if (!probe.playable) {
+  if (!probe.playable && !hasTrackPageLinks(collection.tracks)) {
     return { sourceId, tracks: [], skipped: false, silent: true, reason: probe.reason };
   }
 
-  return { sourceId, tracks: collection.tracks, skipped: false };
+  return {
+    sourceId,
+    tracks: withQueryArtist(collection.tracks, query),
+    skipped: false,
+  };
+}
+
+const TRACK_PAGE_PATH = /\/(song|songs|track|tracks|music|mp3|audio|download|downloads|files|skachat)\//i;
+
+/** Does any parsed card point at a track page on its own site? */
+function hasTrackPageLinks(tracks: ImportedTrack[]): boolean {
+  return tracks.some((track) =>
+    track.sources.some(
+      (source) => Boolean(source.url && /^https?:\/\//i.test(source.url) && TRACK_PAGE_PATH.test(source.url)),
+    ),
+  );
+}
+
+/**
+ * A results row that lists only "505" already matched the site's own search for
+ * "Arctic Monkeys 505", so the performer that is missing from the markup can be
+ * taken from the query instead of dropping the row.
+ */
+function withQueryArtist(tracks: ImportedTrack[], query: string): ImportedTrack[] {
+  const lowered = query.toLocaleLowerCase();
+  return tracks.map((track) => {
+    if (track.artist.trim()) return track;
+    const titleLowered = track.title.toLocaleLowerCase();
+    const index = lowered.indexOf(titleLowered);
+    if (index < 0) return track;
+    const rest = (query.slice(0, index) + " " + query.slice(index + track.title.length))
+      .replace(/\s+/g, " ")
+      .replace(/^[\s\-–—|,·]+|[\s\-–—|,·]+$/g, "")
+      .trim();
+    if (!rest || rest.length > 90) return track;
+    return { ...track, artist: rest };
+  });
 }
 
 function safeHost(url: string): string {
