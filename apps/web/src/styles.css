@@ -553,6 +553,31 @@ h1, h2, h3 { letter-spacing: -.03em; }
 .source-provider-state { color: var(--accent); font: 600 10px "IBM Plex Mono", monospace; }
 .connected-source { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; font-size: 12px; color: var(--text); background: var(--bg); }
 .provider-count { color: var(--subtle); font-size: 11px; }
+/* Catalogue self-check --------------------------------------------------- */
+.source-check-form { display: flex; align-items: end; gap: 10px; margin-top: 16px; }
+.source-check-form .settings-field { flex: 1; margin-bottom: 0; }
+.source-check-summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-top: 12px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 7px;
+  background: var(--bg); color: var(--muted); font: 500 11px "IBM Plex Mono", monospace;
+}
+.source-check-summary .ghost-button {
+  border: 1px solid var(--line); border-radius: 5px; padding: 5px 9px;
+  color: var(--text); background: transparent; font: 600 11px inherit; cursor: pointer;
+}
+.source-check-summary .ghost-button:hover { color: var(--accent); border-color: rgba(32, 223, 196, .35); }
+.source-check-notice { margin: 8px 0 0; color: var(--muted); font-size: 11px; white-space: pre-wrap; }
+.source-check-list { display: grid; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+.source-check-row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
+.source-check-row strong { display: block; color: var(--text); font-size: 12px; font-weight: 600; }
+.source-check-row small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.source-check-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--subtle); }
+.source-check-row.state-audio .source-check-dot { background: var(--accent); box-shadow: 0 0 8px rgba(32, 223, 196, .5); }
+.source-check-row.state-page .source-check-dot { background: var(--accent-deep); }
+.source-check-row.state-empty .source-check-dot { background: #8b8f96; }
+.source-check-row.state-blocked .source-check-dot { background: #d0564b; }
+.source-check-row.state-skipped .source-check-dot { background: #4a4f57; }
+
 .quick-source-examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .quick-source-examples button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 5px; color: var(--muted); background: var(--bg); font-size: 11px; }
 .quick-source-examples button:hover { color: var(--accent); border-color: rgba(32, 223, 196, .35); }
