@@ -2742,7 +2742,7 @@ export default function App() {
           {page === "imports" && (
             <>
               <div className="page-intro">
-                <div><h1>Перенос музыки</h1><span>Собери свои плейлисты из Spotify, Яндекс Музыки, SoundCloud и YouTube в одну библиотеку</span></div>
+                <div><h1>Перенос музыки</h1><span>Плейлисты Spotify, Яндекса, SoundCloud и YouTube — в одной библиотеке</span></div>
               </div>
 
               <section className="settings-panel import-panel">
@@ -3140,7 +3140,7 @@ export default function App() {
                       <button className="subtle-icon" onClick={() => deleteCustomAudio(source.id)} aria-label={"Удалить " + source.title}><Trash2 size={15} /></button>
                     </div>
                   ))}
-                  {!directAudioItems.length && <p className="settings-empty">Сюда можно добавить свои прямые аудиоссылки.</p>}
+                  {!directAudioItems.length && <p className="settings-empty">Свои прямые аудиоссылки.</p>}
                 </div>
               </section>
 
@@ -3190,7 +3190,7 @@ export default function App() {
               <img src={catalogSiteTrack.artworkUrl} alt="" loading="lazy" />
             )}
             <div>
-              <p>У этого трека нашлись только страницы каталогов: ни один источник не отдал полный поток, а YouTube не предложил совпадения. Можно открыть страницу трека или повторить поиск позже.</p>
+              <p>Только страница трека, полного потока нет. Открой источник или повтори позже.</p>
               <div className="catalog-site-actions">
                 <button className="primary-button" onClick={() => openExternalPage(catalogSiteTrack.sourceUrl)}>
                   Открыть страницу трека <ExternalLink size={14} />

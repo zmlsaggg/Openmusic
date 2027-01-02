@@ -944,14 +944,14 @@ export function getMusicProviders(): ProviderHealth[] {
       name: "Audius",
       configured: true,
       state: "ready",
-      detail: "Официальный API · полнотрековый стрим",
+      detail: "Официальный API · полный трек",
     },
     {
       id: "openverse",
       name: "Openverse",
       configured: true,
       state: "ready",
-      detail: "Открыто лицензированное аудио · CC0 / BY / BY-SA / Public Domain",
+      detail: "CC0 · BY · BY-SA · Public Domain",
     },
     {
       id: "youtube",
@@ -996,10 +996,10 @@ export function getMusicProviders(): ProviderHealth[] {
     },
     {
       id: "catalog-site",
-      name: "MP3 / community catalogs",
+      name: "MP3-каталоги",
       configured: true,
       state: "ready",
-      detail: "4 primary HTML sources with fallback catalog tiers · original site player where embedding is allowed",
+      detail: "55 источников · файл или страница трека",
     },
     {
       id: "custom-url",
