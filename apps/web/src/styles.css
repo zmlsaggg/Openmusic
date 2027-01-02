@@ -22,6 +22,16 @@
   --accent-deep: #1f7fae;
   --accent-glow: rgba(77, 201, 255, .18);
   --accent-ink: #04141f;
+
+  /* Accent ramp derived from --accent (the Yandex mod's trick): every step is a
+     mix with the background instead of a second hard-coded blue, so the whole
+     interface follows the accent if it is ever re-themed. */
+  --accent-100: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  --accent-200: color-mix(in srgb, var(--accent) 24%, var(--bg));
+  --accent-400: color-mix(in srgb, var(--accent) 58%, var(--bg));
+  --accent-600: color-mix(in srgb, var(--accent) 86%, var(--bg));
+  --accent-800: color-mix(in srgb, var(--accent) 62%, #001018);
+  --accent-900: color-mix(in srgb, var(--accent) 34%, #000);
   --like: #f48b9c;
   --sidebar: 252px;
   --player: 96px;
@@ -762,6 +772,18 @@ h1, h2, h3 { letter-spacing: -.03em; }
 .player-like:hover { color: var(--text); background: rgba(255, 255, 255, .06); }
 .player-like:active { transform: scale(.9); }
 .player-like.active { color: var(--like); }
+.player-dislike { width: 30px; height: 30px; }
+.player-dislike.active { color: #f095a0; }
+.player-progress-edge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 2px;
+  z-index: 2;
+  background: linear-gradient(90deg, var(--accent-600), var(--accent));
+  box-shadow: 0 0 12px var(--accent-glow);
+  transition: width 240ms linear;
+}
 .player-equalizer { width: 28px; height: 24px; flex: none; display: flex; align-items: center; justify-content: center; gap: 2px; opacity: .45; }
 .player-equalizer span { width: 3px; min-height: 3px; border-radius: 2px; background: var(--accent); transition: height .19s ease-out; }
 .player-equalizer.active { opacity: 1; }
@@ -1108,8 +1130,8 @@ h1, h2, h3 { letter-spacing: -.03em; }
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
   background:
-    radial-gradient(120% 120% at 8% 0%, rgba(77, 201, 255, .13), transparent 58%),
-    linear-gradient(150deg, #0d1618, #0a1013 62%);
+    radial-gradient(120% 120% at 8% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 58%),
+    linear-gradient(150deg, color-mix(in srgb, var(--accent) 5%, #0c1517), #0a1013 62%);
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(240px, .9fr);
   gap: clamp(18px, 2.6vw, 34px);
@@ -1240,8 +1262,34 @@ h1, h2, h3 { letter-spacing: -.03em; }
   background: var(--accent);
   font-weight: 700;
 }
-.wave-upnext { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; min-width: 0; }
-.wave-upnext li { min-width: 0; }
+.wave-hero-glow {
+  position: absolute;
+  inset: -18% -8% auto -8%;
+  height: 130%;
+  z-index: 0;
+  pointer-events: none;
+  background-size: cover;
+  background-position: center;
+  filter: blur(58px) saturate(150%) brightness(.55);
+  opacity: .5;
+  -webkit-mask-image: radial-gradient(90% 90% at 30% 20%, #000 0%, transparent 78%);
+  mask-image: radial-gradient(90% 90% at 30% 20%, #000 0%, transparent 78%);
+  animation: np-drift 48s ease-in-out infinite alternate;
+}
+.wave-upnext {
+  min-height: 240px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  /* Fixed rows in both states (skeleton and real) so the swap cannot shift. */
+  grid-auto-rows: 46px;
+  align-content: start;
+}
+.wave-upnext.is-ready { animation: om-fade 240ms ease both; }
+.wave-upnext li { min-width: 0; min-height: 46px; }
 .wave-upnext button {
   width: 100%;
   min-height: 46px;
@@ -1256,6 +1304,19 @@ h1, h2, h3 { letter-spacing: -.03em; }
   text-align: left;
 }
 .wave-upnext button:hover { border-color: var(--line); background: rgba(255, 255, 255, .04); }
+.wave-upnext-placeholder { min-height: 46px; padding: 5px 8px; display: flex; align-items: center; gap: 9px; }
+.wave-upnext-placeholder .wave-upnext-art { border-radius: 5px; background: rgba(255, 255, 255, .05); }
+.wave-upnext-placeholder .wave-upnext-copy { display: grid; gap: 6px; }
+.skeleton-line {
+  display: block;
+  height: 8px;
+  width: 70%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, .12), rgba(255, 255, 255, .06));
+  background-size: 200% 100%;
+  animation: om-shimmer 2.6s linear infinite;
+}
+.skeleton-line.short { width: 45%; height: 6px; }
 .wave-upnext-index { width: 14px; flex: none; color: var(--subtle); font: 600 10px "IBM Plex Mono", monospace; }
 .wave-upnext-art { width: 34px; height: 34px; flex: none; border-radius: 5px; overflow: hidden; border: 1px solid var(--line); }
 .wave-upnext-copy { min-width: 0; flex: 1; display: grid; gap: 2px; }
@@ -1709,6 +1770,7 @@ audio, video { animation: none !important; }
 .np-side:hover, .np-skip:hover { color: var(--text); background: rgba(255, 255, 255, .07); }
 .np-side:active, .np-skip:active { transform: scale(.92); }
 .np-side.active { color: var(--like); }
+.np-side.active-dislike { color: #f095a0; }
 .np-play {
   width: 74px;
   height: 74px;

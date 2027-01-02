@@ -62,7 +62,7 @@ const MAX_ENTRIES = 200;
 /** Catalogue cards are site-ranked, so a slightly softer score is fine there. */
 const CATALOG_MATCH_THRESHOLD = 0.62;
 const PROVIDER_MATCH_THRESHOLD = 0.74;
-const PROBE_BATCH = 4;
+const PROBE_BATCH = 6;
 /**
  * How long an embed-only queue waits for a real audio file. Catalogue search
  * takes a few round trips; an MP3 in our own player is preferred over a YouTube
@@ -75,7 +75,7 @@ const MAX_PROBES = 16;
  * asked for, so a generic provider stream that verifies first waits briefly for
  * a site to answer instead of taking the track over immediately.
  */
-const CATALOG_PREFERENCE_MS = 1800;
+const CATALOG_PREFERENCE_MS = 1400;
 const MAX_POOL = 24;
 /** Track pages worth opening per query; the top matches only. */
 const MAX_PAGE_CANDIDATES = 6;
