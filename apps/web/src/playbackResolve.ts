@@ -28,7 +28,8 @@ import { searchCatalogNetwork } from "./catalog/CatalogNetworkSearch";
 import type { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
 import { markAudioDead, probeAudioUrl } from "./playability";
 import { fetchCatalogPage } from "./catalog/catalogPage";
-import { extractAudioUrlFromHtml, pagePlainText } from "./catalog/declaredAudio";
+import { pagePlainText } from "./catalog/declaredAudio";
+import { filesFromTrackPage } from "./catalog/pageMedia";
 
 export type ResolveOptions = {
   signal?: AbortSignal;
@@ -72,6 +73,7 @@ const MAX_PROBES = 16;
 const MAX_POOL = 24;
 /** Track pages worth opening per query; the top matches only. */
 const MAX_PAGE_CANDIDATES = 6;
+
 
 const cache = new Map<string, { at: number; entry: SourceResolution }>();
 const inFlight = new Map<string, Promise<SourceResolution>>();
@@ -233,29 +235,29 @@ export async function resolvePlayableSource(
       });
 
     const sweepTrackPages = async (pages: FullTrackResult[]): Promise<void> => {
-      const resolved = await Promise.all(
-        pages.map(async (track): Promise<FullTrackResult | null> => {
+      const perPage = await Promise.all(
+        pages.map(async (track): Promise<FullTrackResult[]> => {
           const pageUrl = track.sourceUrl || track.streamUrl;
-          if (!pageUrl) return null;
+          if (!pageUrl) return [];
           const page = await fetchCatalogPage(pageUrl, options.signal);
-          if (!page) return null;
-          if (!pageMatchesRequest(pagePlainText(page.html), artist, title)) return null;
-          const audioUrl = extractAudioUrlFromHtml(page.html, page.pageUrl);
-          if (!audioUrl) return null;
-          return {
+          if (!page) return [];
+          // The page must be about the requested track before its files are used.
+          if (!pageMatchesRequest(pagePlainText(page.html), artist, title)) return [];
+          const files = await filesFromTrackPage(page.html, page.pageUrl, options.signal);
+          return files.map((file, index) => ({
             ...track,
-            id: track.id + ":file",
+            id: track.id + ":file:" + index,
             providerName: track.providerName.replace("оригинальный плеер", "прямой поток"),
-            streamUrl: audioUrl,
-            playbackKind: "audio",
+            streamUrl: file,
+            playbackKind: "audio" as const,
             sourceUrl: page.pageUrl,
             tags: [...track.tags, "catalog-page"],
-          };
+          }));
         }),
       );
       push(
-        resolved
-          .filter((track): track is FullTrackResult => Boolean(track))
+        perPage
+          .flat()
           .map((track) => describeCandidate(track, 0))
           .filter((candidate): candidate is Candidate => Boolean(candidate)),
       );

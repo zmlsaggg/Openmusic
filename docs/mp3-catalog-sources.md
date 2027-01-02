@@ -66,7 +66,25 @@ The report can be copied as text (`Скопировать отчёт`).
 
 ### From a link to sound
 
-Many templates publish search results as bare links to track pages (`<a href="/song/1299079">…</a>`) and deliver the file over XHR, so the markup of the results page contains no media URL at all. For those, `apps/web/src/playbackResolve.ts` reads the top matching track pages and extracts the file the page itself publishes — `audio[src]`, a `<source>`, `data-mp3`/`data-file`/`data-audio`/`data-url`, an `.mp3` download link, or a literal file URL inside an inline player config. The page is only trusted when it actually contains the requested artist and title.
+Many templates publish search results as bare links to track pages (`<a href="/song/1299079">…</a>`) and deliver the file over XHR, so the markup of the results page contains no media URL at all. For those, the resolver reads the top matching track pages and digs the stream out of them — it never stops at the title it scraped from the card. The page is only trusted when it contains the requested artist and title.
+
+`apps/web/src/catalog/declaredAudio.ts` collects every file a page can declare:
+
+- `audio|video|source[src]` and the player attributes (`data-mp3`, `data-file`, `data-audio`, `data-url`, `data-src`, `data-stream`, `data-download`, `data-track-url`, `data-song-url`, `data-play`, `data-href`, `data-source`);
+- inline player config — `"file": "…"`, `"mp3": "…"`, `"audio_url"`, `"download_url"`, jPlayer/JW/`new Audio(...)` objects, including escaped JSON (`https:\/\/…`);
+- `.mp3`/`.m4a`/`.aac`/`.ogg`/`.opus`/`.flac` links (absolute, protocol-relative or relative);
+- a CDN URL passed as a query parameter (`?file=https%3A%2F%2F…`), percent-decoded.
+
+`apps/web/src/catalog/pageMedia.ts` then follows the page's own delivery endpoints — `/download/123`, `/play/123`, `/get/123`, `/stream/123`, a form action, a handler in `onclick` — through `probe_catalog_media` (`/api/catalog-probe` on the web, a Tauri command in packaged builds). That probe classifies the answer instead of downloading it:
+
+| answer | result |
+|---|---|
+| `audio/*`, `video/*`, `application/octet-stream`, `mpegurl` | the URL is used as the stream |
+| `3xx` to another host | the `Location` (CDN) is used as the stream |
+| `application/json` | the body is searched for a file URL (player APIs) |
+| `text/html` | one more level of the same extraction |
+
+Limits keep it honest and fast: three files per page, three endpoints per page, every candidate still goes through the muted metadata probe, so a dead or HTML-only URL never reaches the player.
 
 A public homepage being reachable is not the same as a working search or a playable file. Each result is still parsed and checked independently; anti-bot responses, regional restrictions, hotlink protection and iframe rules can make an individual source unusable, and the player then reports that instead of showing a silent track.
 
