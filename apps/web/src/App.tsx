@@ -37,6 +37,13 @@ import {
   SkipForward,
   ChevronDown,
   ChevronUp,
+  Sunrise,
+  Car,
+  Briefcase,
+  Dumbbell,
+  Moon,
+  RotateCcw,
+  Flame,
 } from "lucide-react";
 import { useArtwork } from "./artwork";
 import { buildRadioQueue, getTasteTags, recommendTracks, type ListeningEvent, type WaveMode } from "./recommendations";
@@ -333,6 +340,43 @@ const moodFilters = [
   { id: "melancholic", label: "Меланхоличное" },
 ];
 
+/** «Под занятие» — the wave's activity presets (the drawer's first section). */
+type WaveActivity = "morning" | "commute" | "work" | "workout" | "sleep";
+
+const WAVE_ACTIVITIES: Array<{ id: WaveActivity; label: string; icon: typeof Waves; moods: string[] }> = [
+  { id: "morning", label: "Просыпаюсь", icon: Sunrise, moods: ["dreamy", "calm"] },
+  { id: "commute", label: "В дороге", icon: Car, moods: ["energetic", "night"] },
+  { id: "work", label: "Работаю", icon: Briefcase, moods: ["calm", "dreamy"] },
+  { id: "workout", label: "Тренируюсь", icon: Dumbbell, moods: ["energetic"] },
+  { id: "sleep", label: "Засыпаю", icon: Moon, moods: ["calm", "melancholic"] },
+];
+
+/** «По характеру» — the same five wave modes, named the way the listener thinks. */
+const WAVE_CHARACTERS: Array<{ id: WaveMode; label: string; hint: string; icon: typeof Waves }> = [
+  { id: "taste", label: "Любимое", hint: "Только то, что уже в сердечке", icon: Heart },
+  { id: "discover", label: "Незнакомое", hint: "Новые артисты и редкие треки", icon: Sparkles },
+  { id: "familiar", label: "Популярное", hint: "Проверенные хиты", icon: Flame },
+  { id: "for-you", label: "Баланс", hint: "Вкус и новинки пополам", icon: Waves },
+  { id: "radio", label: "Радио", hint: "Бесконечная цепочка от текущего трека", icon: Radio },
+];
+
+/** «По настроению» — swatches mapped onto the app's real mood vocabulary. */
+const WAVE_MOODS: Array<{ id: string; label: string; color: string }> = [
+  { id: "energetic", label: "Бодрое", color: "#f5a04c" },
+  { id: "night", label: "Ночное", color: "#b7e04a" },
+  { id: "dreamy", label: "Мечтательное", color: "#4dd7e8" },
+  { id: "calm", label: "Спокойное", color: "#6d6cf0" },
+  { id: "melancholic", label: "Грустное", color: "#b06bf0" },
+];
+
+/** «По годам» — the catalogue carries release years, so this filter is real. */
+type WaveYears = "any" | "new" | "classic";
+const WAVE_YEARS: Array<{ id: WaveYears; label: string }> = [
+  { id: "any", label: "Любые" },
+  { id: "new", label: "С 2020" },
+  { id: "classic", label: "До 2015" },
+];
+
 const WAVE_MODES: Array<{ id: WaveMode; label: string; hint: string; icon: typeof Waves }> = [
   { id: "for-you", label: "Моя волна", hint: "Баланс вкуса и новинок", icon: Waves },
   { id: "taste", label: "Ваш вкус", hint: "Максимально близко к тому, что ты любишь", icon: Heart },
@@ -441,6 +485,47 @@ function coverInitials(title: string, artist: string): string {
 
 function CoverArt({ track, className = "" }: { track: Track; className?: string }) {
   return <RemoteCover artist={track.artist} title={track.title} album={track.album} knownUrl={track.artworkUrl} className={className} />;
+}
+
+function plural(count: number, one: string, few: string, many: string): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+  return many;
+}
+
+/**
+ * The brand mark: a twelve-ray spark. The identity this interface follows is
+ * built on a "flash of inspiration" instead of a note or a waveform, and the
+ * same burst doubles as the solar centre of «Моя волна».
+ */
+function SparkMark({ size = 24, className = "" }: { size?: number; className?: string }) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 48 48"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {Array.from({ length: 12 }, (_, index) => (
+        <rect
+          key={index}
+          x={index % 3 === 0 ? 22.4 : 23.1}
+          y={index % 3 === 0 ? 2 : 5}
+          width={index % 3 === 0 ? 3.2 : 1.8}
+          height={index % 3 === 0 ? 17 : 10}
+          rx="1.2"
+          fill="currentColor"
+          opacity={index % 3 === 0 ? 1 : 0.66}
+          transform={"rotate(" + index * 30 + " 24 24)"}
+        />
+      ))}
+      <circle cx="24" cy="24" r="4.4" fill="currentColor" />
+    </svg>
+  );
 }
 
 function RemoteCover({
@@ -675,6 +760,10 @@ export default function App() {
   /** Bumped on every embed start so re-playing the same track restarts it. */
   const [embedNonce, setEmbedNonce] = useState(0);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  /** «Настроить Мою волну» drawer, plus the two filters it owns. */
+  const [waveSettingsOpen, setWaveSettingsOpen] = useState(false);
+  const [waveActivity, setWaveActivity] = useState<WaveActivity | null>(null);
+  const [waveYears, setWaveYears] = useState<WaveYears>("any");
   /** What the listener pressed while the stream is still being resolved. */
   const [pendingTrack, setPendingTrack] = useState<{ id: string; title: string; artist: string; artworkUrl?: string } | null>(null);
   const [npCoverSize, setNpCoverSize] = useState<"s" | "m" | "l">("m");
@@ -745,6 +834,15 @@ export default function App() {
 
   useEffect(() => writeStorage("openmusic:liked", likedIds), [likedIds]);
   useEffect(() => writeStorage("openmusic:disliked", dislikedIds), [dislikedIds]);
+
+  useEffect(() => {
+    if (!waveSettingsOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setWaveSettingsOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [waveSettingsOpen]);
   useEffect(() => writeStorage("openmusic:recent", recentIds), [recentIds]);
   useEffect(() => writeStorage("openmusic:playlists", playlists), [playlists]);
   useEffect(() => writeStorage("openmusic:profile-name", profileName.trim() || "Гость"), [profileName]);
@@ -1396,8 +1494,32 @@ export default function App() {
     ?? tracks[0];
   const selectedVariant = selectedTrack.variants.find((variant) => variant.id === selectedVariantId) ?? selectedTrack.variants[0];
 
-  const waveCandidates = useMemo(
-    () => waveCatalogue.map((track) => ({
+  /** Activity is a real filter: it contributes a preferred-mood list. */
+  const activityMoods = useMemo(() => {
+    const preset = WAVE_ACTIVITIES.find((item) => item.id === waveActivity);
+    return preset ? preset.moods : [];
+  }, [waveActivity]);
+
+  const waveCandidates = useMemo(() => {
+    const pool = waveCatalogue
+      .filter((track) => {
+        if (waveYears === "new") return (track.year ?? 0) >= 2020;
+        if (waveYears === "classic") return Boolean(track.year) && (track.year ?? 0) <= 2015;
+        return true;
+      })
+      .map((track) => ({
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        tags: track.tags,
+        moods: track.moods,
+        popularity: track.popularity,
+        year: track.year,
+        artworkUrl: track.artworkUrl,
+      }));
+    // Never hand the wave an empty pool: a narrow year filter falls back instead.
+    return pool.length ? pool : waveCatalogue.map((track) => ({
       id: track.id,
       title: track.title,
       artist: track.artist,
@@ -1407,9 +1529,8 @@ export default function App() {
       popularity: track.popularity,
       year: track.year,
       artworkUrl: track.artworkUrl,
-    })),
-    [waveCatalogue],
-  );
+    }));
+  }, [waveCatalogue, waveYears]);
 
   const waveSignals = useMemo(() => ({
     likedIds,
@@ -1442,8 +1563,9 @@ export default function App() {
       mode: "wave",
       waveMode,
       seedTrackId: seed,
+      preferredMoods: activityMoods,
     });
-  }, [waveCandidates, waveSignals, waveCatalogue, waveMode, radioSeedId, selectedTrack.id, mood, rotation]);
+  }, [waveCandidates, waveSignals, waveCatalogue, waveMode, radioSeedId, selectedTrack.id, mood, rotation, activityMoods]);
 
   const tasteTags = useMemo(
     () => getTasteTags(waveCandidates, waveSignals),
@@ -2622,6 +2744,37 @@ export default function App() {
       .map((item) => waveCatalogue.find((track) => track.id === item.track.id))
       .filter((track): track is Track => Boolean(track)),
   );
+
+  /** The two preset pills under the hero title, filled with live covers. */
+  const wavePresets = useMemo(() => ([
+    { id: "for-you" as WaveMode, label: "Для вас", tracks: recommendedTracks.slice(0, 2) },
+    {
+      id: "familiar" as WaveMode,
+      label: "Тренды",
+      tracks: [...recommendedTracks].sort((first, second) => second.popularity - first.popularity).slice(0, 2),
+    },
+  ]), [recommendedTracks]);
+
+  const waveActivityPreset = WAVE_ACTIVITIES.find((item) => item.id === waveActivity) ?? null;
+  const waveSummary = [
+    activeWaveMode.hint,
+    waveActivityPreset?.label,
+    WAVE_MOODS.find((item) => item.id === mood)?.label,
+    waveYears === "any" ? "" : WAVE_YEARS.find((item) => item.id === waveYears)?.label,
+  ].filter(Boolean).join(" · ");
+
+  function applyWavePreset(mode: WaveMode) {
+    selectWaveMode(mode);
+    setWaveSettingsOpen(false);
+  }
+
+  function resetWaveSettings() {
+    setWaveActivity(null);
+    setWaveYears("any");
+    setMood("");
+    setWaveMode("for-you");
+    setRotation((value) => value + 1);
+  }
   /**
    * The dock renders the track the listener just pressed straight away and
    * swaps in the real stream when it arrives — "instant skip" without waiting
@@ -2642,7 +2795,7 @@ export default function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <a className="brand" href="#/discover" aria-label="OpenMusic — главная">
-          <span className="brand-mark"><AudioLines size={21} /></span>
+          <span className="brand-mark"><SparkMark size={26} /></span>
           <span>open<span className="brand-light">music</span></span>
         </a>
 
@@ -2748,7 +2901,7 @@ export default function App() {
         <div className="content">
           {(page === "discover" || page === "wave") && (
             <>
-              <section className="wave-hero" id="wave">
+              <section className={"wave-hero" + (waveSettingsOpen ? " is-configuring" : "")} id="wave">
                 {waveNow.artworkUrl && (
                   <span
                     className="wave-hero-glow"
@@ -2756,48 +2909,98 @@ export default function App() {
                     aria-hidden="true"
                   />
                 )}
-                <div className="wave-stage">
-                  <div className="wave-stage-art">
-                    <RemoteCover
-                      artist={waveNow.artist}
-                      title={waveNow.title}
-                      knownUrl={waveNow.artworkUrl}
-                      className="wave-stage-cover"
-                    />
-                    <button className="wave-stage-play" onClick={startWavePlayback} aria-label={streamStatus === "playing" ? "Пауза" : "Слушать волну"}>
-                      {streamStatus === "playing" ? <Pause size={22} fill="currentColor" /> : <Play size={22} fill="currentColor" />}
+                {/* The flash sits in the centre of the wave: the identity's
+                    "solarity" principle, still, but slowly turning. */}
+                <span className="wave-solar" aria-hidden="true"><SparkMark size={460} /></span>
+
+                <div className="wave-hero-core">
+                  <span className="wave-eyebrow"><SparkMark size={12} /> МОЯ ВОЛНА</span>
+                  <h1 className="wave-title">{activeWaveMode.id === "for-you" ? "Моя волна" : activeWaveMode.label}</h1>
+                  <p className="wave-hero-sub">{waveSummary}</p>
+                  <div className="wave-hero-actions">
+                    <button className="wave-listen" onClick={startWavePlayback}>
+                      {streamStatus === "playing" ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
+                      {streamStatus === "playing" ? "Пауза" : "Слушать"}
+                    </button>
+                    <button
+                      className={"wave-configure" + (waveSettingsOpen ? " is-open" : "")}
+                      onClick={() => setWaveSettingsOpen(true)}
+                    >
+                      <SlidersHorizontal size={16} /> Настроить
                     </button>
                   </div>
-                  <div className="wave-stage-copy">
-                    <span className="wave-eyebrow"><Waves size={13} /> МОЯ ВОЛНА</span>
-                    <h1>{activeWaveMode.label}</h1>
-                    <p className="wave-stage-now">
-                      <strong>{waveNow.title}</strong>
-                      <span>{waveNow.artist}</span>
-                    </p>
-                    <div className="wave-modes" role="tablist" aria-label="Режим волны">
-                      {WAVE_MODES.map((mode) => {
-                        const Icon = mode.icon;
-                        return (
-                          <button
-                            key={mode.id}
-                            role="tab"
-                            aria-selected={waveMode === mode.id}
-                            className={waveMode === mode.id ? "active" : ""}
-                            title={mode.hint}
-                            onClick={() => selectWaveMode(mode.id)}
-                          >
-                            <Icon size={14} />{mode.label}
-                          </button>
-                        );
-                      })}
-                    </div>
+
+                  <div className="wave-presets">
+                    {wavePresets.map((preset) => (
+                      <button
+                        key={preset.id}
+                        className={"wave-preset" + (waveMode === preset.id ? " active" : "")}
+                        onClick={() => applyWavePreset(preset.id)}
+                      >
+                        <span className="wave-preset-faces">
+                          {(preset.tracks.length ? preset.tracks : [null, null]).slice(0, 2).map((track, index) => (
+                            track ? (
+                              <RemoteCover
+                                key={track.id}
+                                artist={track.artist}
+                                title={track.title}
+                                album={track.album}
+                                knownUrl={track.artworkUrl}
+                                className="wave-preset-face"
+                              />
+                            ) : (
+                              <span key={"blank-" + index} className="wave-preset-face is-blank"><SparkMark size={14} /></span>
+                            )
+                          ))}
+                        </span>
+                        <span className="wave-preset-copy">
+                          <strong>{preset.label}</strong>
+                          <small>{preset.tracks.length ? preset.tracks.map((track) => track.artist).join(", ") : "Собираем подборку"}</small>
+                        </span>
+                      </button>
+                    ))}
                   </div>
                 </div>
 
+                <div className="wave-quickcards">
+                  <a className="wave-quickcard" href="#/liked">
+                    <span className="wave-quickcard-art is-liked"><Heart size={22} fill="currentColor" /></span>
+                    <span className="wave-quickcard-copy">
+                      <strong>Мне нравится</strong>
+                      <small>{likedIds.length} {plural(likedIds.length, "трек", "трека", "треков")}</small>
+                    </span>
+                    <ArrowRight size={16} className="wave-quickcard-arrow" />
+                  </a>
+                  <a className="wave-quickcard" href="#/history">
+                    <span className="wave-quickcard-art is-history"><Clock3 size={20} /></span>
+                    <span className="wave-quickcard-copy">
+                      <strong>История</strong>
+                      <small>{recentIds.length ? "Недавние треки" : "Пока пусто"}</small>
+                    </span>
+                    <ArrowRight size={16} className="wave-quickcard-arrow" />
+                  </a>
+                </div>
+              </section>
+
+              <div className="wave-moodrow">
+                <span className="wave-moodrow-caption">Настроение</span>
+                <div className="mood-filter-row wave-moods">
+                  {moodFilters.map((item) => (
+                    <button className={mood === item.id ? "active" : ""} key={item.id} onClick={() => setMood(item.id)}>{item.label}</button>
+                  ))}
+                </div>
+              </div>
+
+              <section className="wave-next">
+                <div className="section-heading">
+                  <h2>Дальше в волне</h2>
+                  <button className="section-refresh" onClick={() => setRotation((value) => value + 1)}>
+                    <RotateCcw size={13} /> Обновить
+                  </button>
+                </div>
                 {/* One list, always mounted: skeleton rows are replaced by real
-                    rows inside the same grid, so the column keeps its height and
-                    the hero never re-lays-out when the feed arrives. */}
+                    rows inside the same grid, so the list keeps its height and
+                    the page never re-lays-out when the feed arrives. */}
                 <ol className={"wave-upnext" + (recommendedTracks.length ? " is-ready" : "")}>
                   {recommendedTracks.length > 0
                     ? recommendedTracks.slice(0, 5).map((track, index) => (
@@ -2825,12 +3028,6 @@ export default function App() {
                     ))}
                 </ol>
               </section>
-
-              <div className="mood-filter-row wave-moods">
-                {moodFilters.map((item) => (
-                  <button className={mood === item.id ? "active" : ""} key={item.id} onClick={() => setMood(item.id)}>{item.label}</button>
-                ))}
-              </div>
 
               {worldChart.length > 0 && (
                 <section className="home-section">
@@ -3787,6 +3984,120 @@ export default function App() {
             </label>
           </div>
         </section>
+      )}
+
+      {waveSettingsOpen && (
+        <>
+          <button className="drawer-scrim" onClick={() => setWaveSettingsOpen(false)} aria-label="Закрыть настройки волны" />
+          <aside className="wave-drawer" role="dialog" aria-modal="true" aria-label="Настроить Мою волну">
+            <header className="wd-head">
+              <h2>Настроить Мою волну</h2>
+              <div className="wd-head-actions">
+                <button className="wd-icon" onClick={() => setRotation((value) => value + 1)} aria-label="Обновить волну" title="Обновить">
+                  <RotateCcw size={15} />
+                </button>
+                <button className="wd-icon" onClick={() => setWaveSettingsOpen(false)} aria-label="Закрыть">
+                  <X size={15} />
+                </button>
+              </div>
+            </header>
+
+            <div className="wd-scroll">
+              <section className="wd-section">
+                <h3>Под занятие</h3>
+                <div className="wd-chips">
+                  {WAVE_ACTIVITIES.map((item) => {
+                    const Icon = item.icon;
+                    const active = waveActivity === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        className={"wd-chip" + (active ? " active" : "")}
+                        aria-pressed={active}
+                        onClick={() => setWaveActivity(active ? null : item.id)}
+                      >
+                        <Icon size={14} /> {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="wd-section">
+                <h3>По характеру</h3>
+                <div className="wd-tiles">
+                  {WAVE_CHARACTERS.map((item) => {
+                    const Icon = item.icon;
+                    const active = waveMode === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        className={"wd-tile" + (active ? " active" : "")}
+                        aria-pressed={active}
+                        title={item.hint}
+                        onClick={() => selectWaveMode(item.id)}
+                      >
+                        <span className="wd-tile-icon"><Icon size={19} /></span>
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="wd-section">
+                <h3>По настроению</h3>
+                <div className="wd-moods">
+                  {WAVE_MOODS.map((item) => {
+                    const active = mood === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        className={"wd-mood" + (active ? " active" : "")}
+                        aria-pressed={active}
+                        onClick={() => setMood(active ? "" : item.id)}
+                      >
+                        <span className="wd-swatch" style={{ background: item.color }} />
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="wd-section">
+                <h3>По годам</h3>
+                <div className="wd-chips">
+                  {WAVE_YEARS.map((item) => (
+                    <button
+                      key={item.id}
+                      className={"wd-chip" + (waveYears === item.id ? " active" : "")}
+                      aria-pressed={waveYears === item.id}
+                      onClick={() => setWaveYears(item.id)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <p className="wd-note">
+                Настройки влияют на подбор: занятие поднимает треки нужного настроения,
+                характер меняет баланс вкуса и новизны, годы отсекают каталог.
+              </p>
+            </div>
+
+            <footer className="wd-foot">
+              <button className="wd-reset" onClick={resetWaveSettings}>Сбросить</button>
+              <button
+                className="wd-apply"
+                onClick={() => { setWaveSettingsOpen(false); startWavePlayback(); }}
+              >
+                <Play size={15} fill="currentColor" /> Включить волну
+              </button>
+            </footer>
+          </aside>
+        </>
       )}
 
       <footer className="player-bar">
