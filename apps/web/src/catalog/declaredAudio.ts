@@ -139,7 +139,7 @@ export function extractAudioCandidates(html: string, base?: string): string[] {
   }
   // Inline player config: jPlayer/JW/`new Audio(...)`, plain objects, JSON blobs.
   for (const match of html.matchAll(
-    /["'](?:file|mp3|audio|audio_url|audioUrl|audioFile|track_url|stream_url|streamUrl|download_url|downloadUrl|src|source|url)["']\s*[:=]\s*["']([^"']{6,600})["']/gi,
+    /["'](?:file|files|mp3|mp3_url|mp3Url|audio|audio_url|audioUrl|audioFile|audio_src|audioSrc|track|track_url|trackUrl|stream|stream_url|streamUrl|listen_url|listenUrl|download_url|downloadUrl|download|play_url|playUrl|src|source|url|media|filename|path)["']\s*[:=]\s*["']([^"']{6,600})["']/gi,
   )) {
     push(match[1]);
   }
@@ -197,7 +197,8 @@ export function extractPlaybackEndpoints(html: string, base: string, host: strin
   return endpoints.slice(0, 4);
 }
 
-const PLAYBACK_ENDPOINT_TEST = /(?:^|\/)(?:download|down|dl|play|player|stream|listen|get|skachat|audio|mp3|file|files|media)(?:\/|\?|$|=)/i;
+const PLAYBACK_ENDPOINT_TEST =
+  /(?:^|\/)(?:download|down|dl|play|player|stream|listen|get|skachat|audio|mp3|file|files|media|api|ajax|json|track|song|music|load)(?:\/|\?|$|=)/i;
 
 /** Plain text of a page, used to verify that a track page is the right track. */
 export function pagePlainText(html: string, limit = 400_000): string {
