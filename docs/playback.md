@@ -97,7 +97,7 @@ The wave behaves like a radio station:
 
 The level bars are derived from the real playback position (`audio.currentTime`) and playback state, not from an analyser node. The tray equalizer icon uses the same values. This keeps the audio path free of any node that could silence it.
 
-## 6. Account (optional, no vendor lock-in)
+## 7. Account (optional, no vendor lock-in)
 
 `apps/web/src/auth.ts` implements a deliberately tiny contract:
 
@@ -112,7 +112,7 @@ REST gateway all work; `/api/auth/...` is tried when `/auth/...` answers 404. Th
 token is kept in local storage, and without an account the app keeps working
 with the local profile name.
 
-## 7. Interface notes
+## 8. Interface notes
 
 - The dock's equalizer is written straight into the DOM from the animation
   loop; it no longer re-renders the app ~12 times per second (that was the
@@ -122,3 +122,42 @@ with the local profile name.
   `setSinkId` for local audio (embeds cannot be re-routed by the browser).
 - Animations were slowed down across the board: 300/560 ms tokens, gentler
   lifts, a 26 s ring rotation and no pulsing halo.
+
+## 9. Instant playback surface
+
+The player no longer waits for the resolver before it draws anything.
+
+- `play()` and the wave path set `pendingTrack` (title, artist, cover) the moment
+  a track is picked, so the dock and the full-screen player render the new track
+  on the same frame as the click. `displayTitle` / `displayArtist` /
+  `displayCover` prefer the resolved track and fall back to the pending one.
+- The `<audio>` element is `preload="auto"` and receives its `src` as soon as a
+  stream is found, so the buffer starts filling from byte zero while the UI is
+  already interactive.
+- A skip keeps the previous buffer: the element is reused, only `src` changes,
+  and `play()` retries on `AbortError` instead of dropping the request, so the
+  progressive download continues in order rather than restarting.
+- Seeking sets `currentTime` on the same element; the browser keeps the ranges
+  it already has and fetches only the missing span from the seek point. The dock
+  draws a 2 px `.player-progress-edge` line for the buffered/played position.
+- `prefetchPlayableSource` runs ahead of the player: three wave neighbours, the
+  next queue entry and the two results after it are warmed while the current
+  track plays, which is what makes «next» feel instant.
+- Resolver pacing was tightened for the same reason: `PROBE_BATCH` 4 → 6 probes
+  per round and `CATALOG_PREFERENCE_MS` 1800 → 1400 ms of catalogue grace.
+
+Durations are always `m:ss` from `0:00` — the `--:--` placeholder is gone from
+`formatDuration`, so an unknown length never shows up as dashes.
+
+### Моя волна
+
+- The hero keeps its height while the feed resolves: `.wave-upnext` reserves
+  `min-height: 240px` and fills it with five shimmer skeleton rows, so the
+  hero column never collapses and the list never swaps in with a jump.
+- A blurred cover (`.wave-hero-glow`) sits behind the hero for depth, in the
+  spirit of the Yandex mod's ambient vibe layer (a reference, not a copy).
+- The feature is called **«Моя волна»** everywhere (feature cards, mobile nav,
+  sidebar).
+- Dislike (`ThumbsDown`) exists next to like in both the dock and the
+  full-screen player, and feeds `dislikedIds`, which the recommendation pool
+  filters out.

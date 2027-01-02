@@ -334,7 +334,7 @@ const moodFilters = [
 ];
 
 const WAVE_MODES: Array<{ id: WaveMode; label: string; hint: string; icon: typeof Waves }> = [
-  { id: "for-you", label: "Волна", hint: "Баланс вкуса и новинок", icon: Waves },
+  { id: "for-you", label: "Моя волна", hint: "Баланс вкуса и новинок", icon: Waves },
   { id: "taste", label: "Ваш вкус", hint: "Максимально близко к тому, что ты любишь", icon: Heart },
   { id: "discover", label: "Открытия", hint: "Новые артисты и редкие треки", icon: Compass },
   { id: "familiar", label: "Проверенное", hint: "Артисты, к которым ты возвращаешься", icon: Sparkles },
@@ -675,6 +675,8 @@ export default function App() {
   /** Bumped on every embed start so re-playing the same track restarts it. */
   const [embedNonce, setEmbedNonce] = useState(0);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  /** What the listener pressed while the stream is still being resolved. */
+  const [pendingTrack, setPendingTrack] = useState<{ id: string; title: string; artist: string; artworkUrl?: string } | null>(null);
   const [npCoverSize, setNpCoverSize] = useState<"s" | "m" | "l">("m");
   const [account, setAccount] = useState<Account | null>(() => readAccount());
   const [authBackend, setAuthBackend] = useState<string>(() => readBackend());
@@ -1549,6 +1551,7 @@ export default function App() {
       // full-length stream that our own player can run; the page stays as the
       // last resort and is shown only when nothing playable exists.
       const catalogueLabel = track.providerName;
+      setPendingTrack({ id: track.id, title: track.title, artist: track.artist, artworkUrl: track.artworkUrl });
       audioRef.current?.pause();
       setYoutubeTrack(null);
       setSoundCloudTrack(null);
@@ -1561,6 +1564,7 @@ export default function App() {
         catalogSourceIds: enabledCatalogSources,
       });
       if (resolution.track) {
+        setPendingTrack(null);
         const pool = resolution.results?.tracks ?? [resolution.track];
         if (resolution.results) setProviderResults(resolution.results);
         const started = await playFullTrack(resolution.track, pool, excludedProviders);
@@ -1568,6 +1572,7 @@ export default function App() {
         return started;
       }
 
+      setPendingTrack(null);
       setCatalogSiteTrack(track);
       setCurrentFullTrack(track);
       setPlaybackTime(0);
@@ -2271,6 +2276,10 @@ export default function App() {
       const variant = track?.variants.find((entry) => entry.id === head.variantId);
       if (track && variant) {
         selectTrack(track, variant);
+        prefetchPlayableSource(track.artist, track.title, {
+          aggregator: catalogAggregatorRef.current,
+          catalogSourceIds: enabledCatalogSources,
+        });
         return true;
       }
     }
@@ -2281,12 +2290,20 @@ export default function App() {
     // Otherwise continue with the next playable result of the same search — one
     // entry per song, so a second source of the same track is not "the next track".
     const recentKeys = new Set(playbackHistoryRef.current.slice(-12).map(trackKey));
-    const pool = uniqueBySong(providerResults.tracks).filter((entry) => !recentKeys.has(trackKey(entry)));
+    const pool = uniqueBySong(providerResults.tracks)
+      .filter((entry) => !recentKeys.has(trackKey(entry)) && !dislikedIds.includes(entry.id));
     if (currentFullTrack && pool.length > 1) {
       const index = pool.findIndex((entry) => entry.id === currentFullTrack.id);
       const next = pool[index + 1] ?? pool.find((entry) => entry.id !== currentFullTrack.id);
       if (next) {
         wavePlayRef.current = false;
+        // Warm the two results after this one so "next" is instant again.
+        for (const upcoming of pool.slice(index + 1, index + 3)) {
+          prefetchPlayableSource(upcoming.artist, upcoming.title, {
+            aggregator: catalogAggregatorRef.current,
+            catalogSourceIds: enabledCatalogSources,
+          });
+        }
         void playFullTrack(next, pool);
         return true;
       }
@@ -2379,6 +2396,7 @@ export default function App() {
       const chartEntry = chartTrackById.get(track.id);
       const artist = chartEntry?.artist ?? track.artist;
       const title = chartEntry?.title ?? track.title;
+      setPendingTrack({ id: track.id, title, artist, artworkUrl: liveTrackById.get(track.id)?.fullTrack.artworkUrl });
       const resolution = await resolvePlayableSource(artist, title, {
         aggregator: catalogAggregatorRef.current,
         catalogSourceIds: enabledCatalogSources,
@@ -2388,6 +2406,7 @@ export default function App() {
 
       // Only now does the track reach the player.
       if (wavePlayRef.current && runId === waveRunRef.current) {
+        setPendingTrack(null);
         finalizePlaybackSignal();
         setRadioSeedId(track.id);
         setSelectedTrackId(track.id);
@@ -2470,9 +2489,14 @@ export default function App() {
   }
 
   function dislikeTrack(trackId: string) {
+    if (!trackId) return;
     setDislikedIds((items) => items.includes(trackId) ? items : [trackId, ...items]);
     setLikedIds((items) => items.filter((id) => id !== trackId));
     recordListeningEvent(trackId, "dislike");
+    // Yandex-style: disliking the track that is playing moves on at once, so the
+    // feedback is audible instead of only stored in the taste model.
+    const playingId = currentFullTrack?.id ?? selectedTrackId;
+    if (trackId === playingId) advanceToNext();
   }
 
   function addToQueue(track: Track, variant: Variant) {
@@ -2598,6 +2622,18 @@ export default function App() {
       .map((item) => waveCatalogue.find((track) => track.id === item.track.id))
       .filter((track): track is Track => Boolean(track)),
   );
+  /**
+   * The dock renders the track the listener just pressed straight away and
+   * swaps in the real stream when it arrives — "instant skip" without waiting
+   * for a source to answer.
+   */
+  const displayTitle = pendingTrack?.title ?? currentFullTrack?.title ?? selectedTrack.title;
+  const displayArtist = pendingTrack?.artist ?? currentFullTrack?.artist ?? selectedTrack.artist;
+  const displayCover = pendingTrack?.artworkUrl ?? currentFullTrack?.artworkUrl;
+  // Like/dislike must follow the track the user just asked for, even while the
+  // stream is still being resolved (pendingTrack covers that window).
+  const playerTrackId = pendingTrack?.id ?? currentFullTrack?.id ?? selectedTrack.id;
+
   const waveNow = currentFullTrack
     ? { title: currentFullTrack.title, artist: currentFullTrack.artist, artworkUrl: currentFullTrack.artworkUrl ?? "" }
     : recommendedTracks[0] ?? selectedTrack;
@@ -2713,6 +2749,13 @@ export default function App() {
           {(page === "discover" || page === "wave") && (
             <>
               <section className="wave-hero" id="wave">
+                {waveNow.artworkUrl && (
+                  <span
+                    className="wave-hero-glow"
+                    style={{ backgroundImage: "url(" + waveNow.artworkUrl + ")" }}
+                    aria-hidden="true"
+                  />
+                )}
                 <div className="wave-stage">
                   <div className="wave-stage-art">
                     <RemoteCover
@@ -2752,9 +2795,12 @@ export default function App() {
                   </div>
                 </div>
 
-                {recommendedTracks.length > 0 && (
-                  <ol className="wave-upnext">
-                    {recommendedTracks.slice(0, 5).map((track, index) => (
+                {/* One list, always mounted: skeleton rows are replaced by real
+                    rows inside the same grid, so the column keeps its height and
+                    the hero never re-lays-out when the feed arrives. */}
+                <ol className={"wave-upnext" + (recommendedTracks.length ? " is-ready" : "")}>
+                  {recommendedTracks.length > 0
+                    ? recommendedTracks.slice(0, 5).map((track, index) => (
                       <li key={track.id}>
                         <button onClick={() => playWaveTrack(track)}>
                           <span className="wave-upnext-index">{index + 1}</span>
@@ -2765,9 +2811,19 @@ export default function App() {
                           </span>
                         </button>
                       </li>
+                    ))
+                    : [0, 1, 2, 3, 4].map((slot) => (
+                      <li key={"slot-" + slot} aria-hidden="true">
+                        <div className="wave-upnext-placeholder">
+                          <span className="wave-upnext-art" />
+                          <span className="wave-upnext-copy">
+                            <span className="skeleton-line" />
+                            <span className="skeleton-line short" />
+                          </span>
+                        </div>
+                      </li>
                     ))}
-                  </ol>
-                )}
+                </ol>
               </section>
 
               <div className="mood-filter-row wave-moods">
@@ -3562,7 +3618,7 @@ export default function App() {
 
       <audio
         ref={audioRef}
-        preload="none"
+        preload="auto"
         onPlay={() => setStreamStatus((status) => (status === "connecting" ? "playing" : status))}
         onTimeUpdate={(event) => {
           const time = event.currentTarget.currentTime;
@@ -3601,10 +3657,10 @@ export default function App() {
 
       {nowPlayingOpen && (
         <section className={"now-playing np-size-" + npCoverSize} role="dialog" aria-modal="true" aria-label="Сейчас играет">
-          {currentFullTrack?.artworkUrl && (
+          {displayCover && (
             <div
               className="np-backdrop"
-              style={{ backgroundImage: "url(" + currentFullTrack.artworkUrl + ")" }}
+              style={{ backgroundImage: "url(" + displayCover + ")" }}
               aria-hidden="true"
             />
           )}
@@ -3651,17 +3707,17 @@ export default function App() {
                 <span className="np-ring" aria-hidden="true" />
                 <span className="np-orb" aria-hidden="true" />
                 <RemoteCover
-                  artist={currentFullTrack?.artist ?? selectedTrack.artist}
-                  title={currentFullTrack?.title ?? selectedTrack.title}
-                  knownUrl={currentFullTrack?.artworkUrl}
+                  artist={displayArtist}
+                  title={displayTitle}
+                  knownUrl={displayCover}
                   className="np-cover"
                 />
               </div>
             </div>
 
             <div className="np-meta">
-              <h2>{currentFullTrack?.title ?? selectedTrack.title}</h2>
-              <p>{currentFullTrack?.artist ?? selectedTrack.artist}</p>
+              <h2>{displayTitle}</h2>
+              <p>{displayArtist}</p>
               {(streamStatus === "error" || streamStatus === "connecting") && streamMessage && (
                 <span className={"np-note" + (streamStatus === "error" ? " is-error" : "")}>{streamMessage}</span>
               )}
@@ -3686,11 +3742,11 @@ export default function App() {
 
             <div className="np-controls">
               <button
-                className={"np-side" + (likedIds.includes(currentFullTrack?.id ?? selectedTrack.id) ? " active" : "")}
-                onClick={() => toggleLike(currentFullTrack?.id ?? selectedTrack.id)}
+                className={"np-side" + (likedIds.includes(playerTrackId) ? " active" : "")}
+                onClick={() => toggleLike(playerTrackId)}
                 aria-label="Нравится"
               >
-                <Heart size={20} fill={likedIds.includes(currentFullTrack?.id ?? selectedTrack.id) ? "currentColor" : "none"} />
+                <Heart size={20} fill={likedIds.includes(playerTrackId) ? "currentColor" : "none"} />
               </button>
               <button className="np-skip" onClick={playPreviousTrack} aria-label="Предыдущий трек">
                 <SkipBack size={26} fill="currentColor" />
@@ -3705,6 +3761,13 @@ export default function App() {
               </button>
               <button className="np-skip" onClick={() => { advanceToNext(); }} aria-label="Следующий трек">
                 <SkipForward size={26} fill="currentColor" />
+              </button>
+              <button
+                className={"np-side" + (dislikedIds.includes(playerTrackId) ? " active-dislike" : "")}
+                onClick={() => dislikeTrack(playerTrackId)}
+                aria-label="Не нравится"
+              >
+                <ThumbsDown size={20} />
               </button>
               <button className="np-side" onClick={() => setVolumePercent((value) => (value > 0 ? 0 : 80))} aria-label="Выключить звук">
                 {volumePercent === 0 ? <VolumeX size={20} /> : volumePercent < 50 ? <Volume1 size={20} /> : <Volume2 size={20} />}
@@ -3727,6 +3790,11 @@ export default function App() {
       )}
 
       <footer className="player-bar">
+        <span
+          className="player-progress-edge"
+          style={{ width: (playbackDuration > 0 ? Math.min(100, (playbackTime / playbackDuration) * 100) : 0) + "%" }}
+          aria-hidden="true"
+        />
         <div
           className="player-track"
           role="button"
@@ -3735,19 +3803,17 @@ export default function App() {
           onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setNowPlayingOpen(true); }}
           aria-label="Открыть плеер"
         >
-          {currentFullTrack ? (
-            currentFullTrack.artworkUrl ? (
-              <img className="player-cover remote-player-cover" src={currentFullTrack.artworkUrl} alt="" />
-            ) : (
-              <div className="player-cover remote-player-fallback"><AudioLines size={20} /></div>
-            )
+          {displayCover ? (
+            <img className="player-cover remote-player-cover" src={displayCover} alt="" />
+          ) : currentFullTrack ? (
+            <div className="player-cover remote-player-fallback"><AudioLines size={20} /></div>
           ) : <CoverArt track={selectedTrack} className="player-cover" />}
           <div className={"player-equalizer" + (streamStatus === "playing" ? " active" : "")} aria-hidden="true" ref={equalizerRef}>
             <span /><span /><span /><span /><span /><span /><span />
           </div>
           <div className="player-track-copy">
-            <strong>{currentFullTrack?.title ?? selectedTrack.title}</strong>
-            <span>{currentFullTrack?.artist ?? selectedTrack.artist}</span>
+            <strong>{displayTitle}</strong>
+            <span>{displayArtist}</span>
             {(streamStatus === "error" || streamStatus === "connecting") && streamMessage && (
               <span className={"player-note" + (streamStatus === "error" ? " is-error" : "")}>{streamMessage}</span>
             )}
@@ -3761,11 +3827,18 @@ export default function App() {
             )}
           </div>
           <button
-            className={"player-like" + (likedIds.includes(currentFullTrack?.id ?? selectedTrack.id) ? " active" : "")}
-            onClick={(event) => { event.stopPropagation(); toggleLike(currentFullTrack?.id ?? selectedTrack.id); }}
+            className={"player-like" + (likedIds.includes(playerTrackId) ? " active" : "")}
+            onClick={(event) => { event.stopPropagation(); toggleLike(playerTrackId); }}
             aria-label="Нравится"
           >
-            <Heart size={17} fill={likedIds.includes(currentFullTrack?.id ?? selectedTrack.id) ? "currentColor" : "none"} />
+            <Heart size={17} fill={likedIds.includes(playerTrackId) ? "currentColor" : "none"} />
+          </button>
+          <button
+            className={"player-like player-dislike" + (dislikedIds.includes(playerTrackId) ? " active" : "")}
+            onClick={(event) => { event.stopPropagation(); dislikeTrack(playerTrackId); }}
+            aria-label="Не нравится"
+          >
+            <ThumbsDown size={16} />
           </button>
           <ChevronUp size={15} className="player-expand" aria-hidden="true" />
         </div>
@@ -3857,7 +3930,7 @@ export default function App() {
       <nav className="mobile-nav" aria-label="Основная навигация">
         {[
           { label: "Главная", page: "discover" as Page, href: "#/discover", icon: Home },
-          { label: "Волна", page: "wave" as Page, href: "#/wave", icon: Waves },
+          { label: "Моя волна", page: "wave" as Page, href: "#/wave", icon: Waves },
           { label: "Чарт", page: "charts" as Page, href: "#/charts", icon: Trophy },
           { label: "Поиск", page: "search" as Page, href: "#/search", icon: Search },
           { label: "Музыка", page: "library" as Page, href: "#/library", icon: Library },

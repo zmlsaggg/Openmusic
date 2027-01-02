@@ -1160,7 +1160,9 @@ export function getEquivalentFullTrackCandidates(
 }
 
 export function formatDuration(durationMs: number): string {
-  if (!Number.isFinite(durationMs) || durationMs <= 0) return "--:--";
+  // Never show a placeholder dash: a duration always reads as m:ss and starts
+  // at 0:00 until the real length is known.
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return "0:00";
   const totalSeconds = Math.floor(durationMs / 1000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
