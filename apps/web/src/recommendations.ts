@@ -65,6 +65,8 @@ export type RecommendationOptions = {
   seedTrackId?: string;
   mode?: "wave" | "radio";
   waveMode?: WaveMode;
+  /** Soft preference list (the wave's «под занятие» presets). */
+  preferredMoods?: string[];
   excludeIds?: string[];
   exploration?: number;
 };
@@ -432,6 +434,7 @@ export function recommendTracks<T extends RecommendationCandidate>(
   options: RecommendationOptions = {},
 ): RankedRecommendation<T>[] {
   const { mood, limit = 12, rotation = 0, mode = "wave", excludeIds = [] } = options;
+  const preferredMoods = (options.preferredMoods ?? []).map(normalize);
   if (!catalogue.length) return [];
 
   const byId = new Map(catalogue.map((track) => [track.id, track]));
@@ -526,6 +529,11 @@ export function recommendTracks<T extends RecommendationCandidate>(
     const playBoost = Math.min(1.8, Math.log2((track.localPlays ?? 0) + 1) * 0.36);
 
     const moodBonus = targetMood && track.moods.some((value) => normalize(value) === targetMood) ? 1.8 : 0;
+    // An activity preset is a nudge, not a hard filter: it lifts matching moods
+    // without hiding everything else the listener might want.
+    const preferredBonus = preferredMoods.length && track.moods.some((value) => preferredMoods.includes(normalize(value)))
+      ? 1.35
+      : 0;
     // Small deterministic spread keeps ties from always resolving in catalogue order.
     const jitter = (hash(track.id + ":" + seedId) % 1000) / 1000 * 0.18;
 
@@ -557,6 +565,7 @@ export function recommendTracks<T extends RecommendationCandidate>(
       components.artist +
       components.prior +
       moodBonus +
+      preferredBonus +
       noveltyBonus +
       explorationBonus -
       avoidance * 4.2 -
