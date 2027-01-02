@@ -24,7 +24,7 @@ import {
   type ProviderSearchResult,
 } from "./providers";
 import { scoreTrackMatch } from "./catalog/trackMatching";
-import { searchCatalogNetwork } from "./catalog/CatalogNetworkSearch";
+import { streamCatalogNetwork } from "./catalog/CatalogNetworkSearch";
 import type { CatalogAggregatorService } from "./catalog/CatalogAggregatorService";
 import { markAudioDead, probeAudioUrl } from "./playability";
 import { fetchCatalogPage } from "./catalog/catalogPage";
@@ -70,6 +70,12 @@ const PROBE_BATCH = 4;
  */
 const EMBED_GRACE_MS = 1200;
 const MAX_PROBES = 16;
+/**
+ * A declared file on one of the catalogue sites is what the listener actually
+ * asked for, so a generic provider stream that verifies first waits briefly for
+ * a site to answer instead of taking the track over immediately.
+ */
+const CATALOG_PREFERENCE_MS = 1800;
 const MAX_POOL = 24;
 /** Track pages worth opening per query; the top matches only. */
 const MAX_PAGE_CANDIDATES = 6;
@@ -128,23 +134,32 @@ function pageMatchesRequest(pageText: string, artist: string, title: string): bo
 
 type Candidate = {
   track: FullTrackResult;
-  /** Lower is better: 0 = file we can probe, 1 = embed that always plays. */
+  /**
+   * Lower is better: 0 = file published by a catalogue site we were asked to
+   * search, 0.5 = generic provider stream, 1.5+ = embed that always plays.
+   */
   priority: number;
   needsProbe: boolean;
+  /** True when the file came out of the catalogue network, not a provider API. */
+  fromCatalog: boolean;
 };
 
 function isEmbed(track: FullTrackResult): boolean {
   return track.playbackKind === "youtube" || track.playbackKind === "soundcloud";
 }
 
-function describeCandidate(track: FullTrackResult, priority: number): Candidate | null {
+function describeCandidate(
+  track: FullTrackResult,
+  priority: number,
+  fromCatalog = false,
+): Candidate | null {
   if (!track.streamUrl && !track.youtubeVideoId) return null;
   if (isEmbed(track)) {
     if (track.playbackKind === "youtube" && !track.youtubeVideoId) return null;
-    return { track, priority: priority + 1, needsProbe: false };
+    return { track, priority: priority + 1, needsProbe: false, fromCatalog: false };
   }
   if (!/^https?:/i.test(track.streamUrl ?? "")) return null;
-  return { track, priority, needsProbe: true };
+  return { track, priority, needsProbe: true, fromCatalog };
 }
 
 function uniqueByStream(tracks: FullTrackResult[]): FullTrackResult[] {
@@ -197,6 +212,9 @@ export async function resolvePlayableSource(
     let catalogCandidates = 0;
     let providerCandidates = 0;
     let openSweeps = 1 + (options.aggregator ? 1 : 0);
+    /** Catalogue sweep (plus the page reads it spawns) is still running. */
+    let openCatalogSweeps = 0;
+    let openedPages = 0;
     let wakeConsumer: (() => void) | null = null;
 
     const notify = () => {
@@ -224,7 +242,7 @@ export async function resolvePlayableSource(
         providerCandidates = matched.length;
         push(
           matched
-            .map((track) => describeCandidate(track, isEmbed(track) ? 1 : 0))
+            .map((track) => describeCandidate(track, isEmbed(track) ? 1.5 : 0.5))
             .filter((candidate): candidate is Candidate => Boolean(candidate)),
         );
       })
@@ -258,56 +276,70 @@ export async function resolvePlayableSource(
       push(
         perPage
           .flat()
-          .map((track) => describeCandidate(track, 0))
+          .map((track) => describeCandidate(track, 0, true))
           .filter((candidate): candidate is Candidate => Boolean(candidate)),
       );
     };
 
+    /**
+     * Catalogue candidates arrive site by site. Each site that answers pushes
+     * its own files into the queue immediately, so a declared MP3 can start
+     * playing while the slower sites in the list are still being fetched. Only
+     * the first page-linked card per site is opened, so the network is not
+     * hammered for a list of dead pages.
+     */
     const sweepCatalogues = options.aggregator
-      ? searchCatalogNetwork(
+      ? streamCatalogNetwork(
           term,
           options.aggregator,
-          options.signal,
-          options.catalogSourceIds,
-        )
-        .then((result) => {
-          const matched = result.tracks
-            .filter((track) => scoreTrackMatch(term, track) >= CATALOG_MATCH_THRESHOLD)
-            .sort((first, second) => scoreTrackMatch(term, second) - scoreTrackMatch(term, first));
-          const audio = matched.filter((track) => (track.playbackKind ?? "audio") !== "site");
-          catalogCandidates = audio.length;
-          push(
-            audio
-              .map((track) => describeCandidate(track, isEmbed(track) ? 1 : 0))
-              .filter((candidate): candidate is Candidate => Boolean(candidate)),
-          );
+          (tracks) => {
+            const matched = tracks.filter(
+              (track) => scoreTrackMatch(term, track) >= CATALOG_MATCH_THRESHOLD,
+            );
+            if (!matched.length) return;
 
-          // Cards that only link to a track page: read the page and take the file
-          // its own player publishes. This is a third sweep, running in parallel
-          // with the provider probes, so a win here still arrives fast.
-          const pages = matched
-            .filter((track) => track.playbackKind === "site")
-            .slice(0, MAX_PAGE_CANDIDATES);
-          if (pages.length) {
+            const audio = matched.filter((track) => (track.playbackKind ?? "audio") !== "site");
+            catalogCandidates += audio.length;
+            push(
+              audio
+                .map((track) => describeCandidate(track, isEmbed(track) ? 1.4 : 0.05, true))
+                .filter((candidate): candidate is Candidate => Boolean(candidate)),
+            );
+
+            // Cards that only link to a track page: read the page and take the
+            // file its own player publishes.
+            const pages = matched
+              .filter((track) => track.playbackKind === "site")
+              .slice(0, 2);
+            if (!pages.length || openedPages >= MAX_PAGE_CANDIDATES) return;
+            openedPages += pages.length;
+            openCatalogSweeps += 1;
             openSweeps += 1;
             void sweepTrackPages(pages).finally(() => {
               openSweeps -= 1;
+              openCatalogSweeps -= 1;
               notify();
             });
-          }
-        })
+          },
+          options.signal,
+          options.catalogSourceIds,
+        )
         .catch(() => undefined)
         .finally(() => {
+          openCatalogSweeps -= 1;
           openSweeps -= 1;
           notify();
         })
       : null;
+    if (sweepCatalogues) openCatalogSweeps += 1;
 
     void sweepProviders;
     void sweepCatalogues;
 
     let probed = 0;
     const triedStreams = new Set<string>();
+    /** A verified provider stream that is waiting for the catalogues to answer. */
+    let heldTrack: FullTrackResult | null = null;
 
     const buildResolution = (track: FullTrackResult | null): SourceResolution => {
       const tracks = uniqueByStream(pool).slice(0, MAX_POOL);
@@ -356,9 +388,20 @@ export async function resolvePlayableSource(
       }
 
       if (!batch.length) {
+        // A provider stream is already verified: wait for the catalogues only
+        // until the preference window closes, then settle for that stream.
+        const graceLeft = heldTrack ? CATALOG_PREFERENCE_MS - (Date.now() - startedAt) : 0;
+        if (heldTrack && graceLeft <= 0) break;
         if (openSweeps === 0) break;
         await new Promise<void>((resolve) => {
-          wakeConsumer = resolve;
+          let timer = 0;
+          const finish = () => {
+            window.clearTimeout(timer);
+            if (wakeConsumer === finish) wakeConsumer = null;
+            resolve();
+          };
+          wakeConsumer = finish;
+          if (graceLeft > 0) timer = window.setTimeout(finish, graceLeft);
         });
         continue;
       }
@@ -378,13 +421,27 @@ export async function resolvePlayableSource(
       const winner = verdicts.find((verdict) => verdict.ok && !verdict.unsure) ??
         verdicts.find((verdict) => verdict.ok);
       if (winner) {
-        const resolution = buildResolution(winner.candidate.track);
+        if (winner.candidate.fromCatalog) {
+          const resolution = buildResolution(winner.candidate.track);
+          writeCache(key, resolution);
+          return resolution;
+        }
+
+        // A generic provider stream won the race. Catalogues were explicitly
+        // asked for, so give them a moment before settling for the provider.
+        const elapsed = Date.now() - startedAt;
+        if (openCatalogSweeps > 0 && elapsed < CATALOG_PREFERENCE_MS) {
+          heldTrack = heldTrack ?? winner.candidate.track;
+          continue;
+        }
+
+        const resolution = buildResolution(heldTrack ?? winner.candidate.track);
         writeCache(key, resolution);
         return resolution;
       }
     }
 
-    const resolution = buildResolution(null);
+    const resolution = buildResolution(heldTrack);
     writeCache(key, resolution);
     return resolution;
   })().finally(() => {
