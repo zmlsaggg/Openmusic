@@ -35,11 +35,6 @@ const TICK_MS = 400;
 const YT_ORIGINS = ["https://www.youtube-nocookie.com", "https://www.youtube.com"];
 const SC_ORIGIN = "https://w.soundcloud.com";
 
-function originOf(): string {
-  if (typeof window === "undefined") return "";
-  return window.location.origin === "null" ? "" : window.location.origin;
-}
-
 export class EmbedBridge {
   private host: HTMLElement | null = null;
   private frame: HTMLIFrameElement | null = null;
@@ -197,8 +192,9 @@ export class EmbedBridge {
       playsinline: "1",
       rel: "0",
     });
-    const origin = originOf();
-    if (origin) params.set("origin", origin);
+    // Deliberately no `origin` parameter: the embed that always worked did not
+    // send one either, and a custom Tauri scheme in `origin` can make YouTube
+    // reject the player. Commands still reach it over postMessage.
 
     const frame = this.prepareFrame(
       "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(videoId) + "?" + params.toString(),
