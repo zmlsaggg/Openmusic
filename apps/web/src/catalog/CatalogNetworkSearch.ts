@@ -259,6 +259,8 @@ async function settleWithConcurrency<T>(
   concurrency: number,
   worker: (item: T) => Promise<ParsedSourceResult>,
   signal?: AbortSignal,
+  /** Called the moment a single source settles, so callers can act early. */
+  onSettled?: (settled: PromiseSettledResult<ParsedSourceResult>, index: number) => void,
 ): Promise<Array<PromiseSettledResult<ParsedSourceResult>>> {
   const results: Array<PromiseSettledResult<ParsedSourceResult>> = new Array(items.length);
   let cursor = 0;
@@ -273,10 +275,114 @@ async function settleWithConcurrency<T>(
       } catch (reason) {
         results[index] = { status: "rejected", reason };
       }
+      onSettled?.(results[index], index);
     }
   }));
 
   return results;
+}
+
+/** Normalised "artist::title" key used to fold the same song from many sites. */
+function rankingKey(track: FullTrackResult): string {
+  return track.artist.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim() +
+    "::" + track.title.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim();
+}
+
+type CatalogSearchRun = {
+  query: string;
+  aggregator: CatalogAggregatorService;
+  signal?: AbortSignal;
+  enabledSourceIds: string[];
+  /** Receives the tracks of every site the moment it answers. */
+  onChunk?: (tracks: FullTrackResult[]) => void;
+};
+
+async function runCatalogSearch(run: CatalogSearchRun): Promise<CatalogNetworkSearchResult> {
+  const normalized = run.query.trim();
+  if (normalized.length < 2 || run.signal?.aborted) return { tracks: [], failures: [] };
+
+  const enabled = new Set(run.enabledSourceIds);
+  const sources = CATALOG_SEARCH_SOURCES.filter((source) => enabled.has(source.id));
+  if (!sources.length) return { tracks: [], failures: [] };
+
+  const ranked = new Map<string, { track: FullTrackResult; score: number }>();
+  let failedCount = 0;
+  let silentCount = 0;
+
+  const absorb = (settled: PromiseSettledResult<ParsedSourceResult>) => {
+    if (settled.status === "rejected") {
+      failedCount += 1;
+      return;
+    }
+    if (settled.value.silent) {
+      silentCount += 1;
+      return;
+    }
+
+    // Only the tracks this site actually improves on get passed downstream, so a
+    // late duplicate never replaces a better match that already plays.
+    const fresh: Array<{ track: FullTrackResult; score: number }> = [];
+    for (const imported of settled.value.tracks.slice(0, 16)) {
+      const track = toFullTrack(imported, settled.value.sourceId);
+      if (!track) continue;
+      const score = scoreTrackMatch(normalized, track);
+      if (score < 0.52) continue;
+
+      const key = rankingKey(track);
+      const previous = ranked.get(key);
+      if (previous && previous.score >= score) continue;
+      ranked.set(key, { track, score });
+      fresh.push({ track, score });
+    }
+
+    if (fresh.length && run.onChunk) {
+      fresh.sort((first, second) => second.score - first.score);
+      run.onChunk(fresh.map((item) => item.track));
+    }
+  };
+
+  await settleWithConcurrency(
+    sources,
+    10,
+    (source) => searchOneCatalog(source.id, normalized, run.aggregator, run.signal),
+    run.signal,
+    (settled) => absorb(settled),
+  );
+
+  const tracks = [...ranked.values()]
+    .sort((first, second) => second.score - first.score)
+    .slice(0, 36)
+    .map((item) => item.track);
+
+  const failures: CatalogNetworkSearchResult["failures"] = [];
+  if (!run.signal?.aborted && failedCount === sources.length && !tracks.length) {
+    failures.push({
+      providerId: "catalog-site",
+      message: "Каталоги временно не ответили. Проверь подключение источников в настройках.",
+    });
+  } else if (!run.signal?.aborted && silentCount > 0 && silentCount === sources.length - failedCount && !tracks.length) {
+    failures.push({
+      providerId: "catalog-site",
+      message: "Каталоги ответили, но без доступного плеера или аудиоссылок — такие результаты скрыты.",
+    });
+  }
+
+  return { tracks, failures };
+}
+
+/**
+ * Same search, but the caller gets each site's hits while the rest are still
+ * loading. Playback uses this so a declared MP3 can start before the slowest
+ * catalogue in the list has answered.
+ */
+export function streamCatalogNetwork(
+  query: string,
+  aggregator: CatalogAggregatorService,
+  onChunk: (tracks: FullTrackResult[]) => void,
+  signal?: AbortSignal,
+  enabledSourceIds: string[] = DEFAULT_ENABLED_CATALOG_SOURCE_IDS,
+): Promise<CatalogNetworkSearchResult> {
+  return runCatalogSearch({ query, aggregator, signal, enabledSourceIds, onChunk });
 }
 
 export async function searchCatalogNetwork(
@@ -285,65 +391,5 @@ export async function searchCatalogNetwork(
   signal?: AbortSignal,
   enabledSourceIds: string[] = DEFAULT_ENABLED_CATALOG_SOURCE_IDS,
 ): Promise<CatalogNetworkSearchResult> {
-  const normalized = query.trim();
-  if (normalized.length < 2 || signal?.aborted) return { tracks: [], failures: [] };
-
-  const enabled = new Set(enabledSourceIds);
-  const sources = CATALOG_SEARCH_SOURCES.filter((source) => enabled.has(source.id));
-  if (!sources.length) return { tracks: [], failures: [] };
-
-  const settled = await settleWithConcurrency(
-    sources,
-    10,
-    (source) => searchOneCatalog(source.id, normalized, aggregator, signal),
-    signal,
-  );
-
-  const ranked = new Map<string, { track: FullTrackResult; score: number }>();
-  let failedCount = 0;
-  let silentCount = 0;
-
-  settled.forEach((result) => {
-    if (!result) return;
-    if (result.status === "rejected") {
-      failedCount += 1;
-      return;
-    }
-    if (result.value.silent) {
-      silentCount += 1;
-      return;
-    }
-
-    for (const imported of result.value.tracks.slice(0, 16)) {
-      const track = toFullTrack(imported, result.value.sourceId);
-      if (!track) continue;
-      const score = scoreTrackMatch(normalized, track);
-      if (score < 0.52) continue;
-
-      const key = track.artist.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim() +
-        "::" + track.title.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim();
-      const previous = ranked.get(key);
-      if (!previous || score > previous.score) ranked.set(key, { track, score });
-    }
-  });
-
-  const tracks = [...ranked.values()]
-    .sort((first, second) => second.score - first.score)
-    .slice(0, 36)
-    .map((item) => item.track);
-
-  const failures: CatalogNetworkSearchResult["failures"] = [];
-  if (!signal?.aborted && failedCount === sources.length && !tracks.length) {
-    failures.push({
-      providerId: "catalog-site",
-      message: "Каталоги временно не ответили. Проверь подключение источников в настройках.",
-    });
-  } else if (!signal?.aborted && silentCount > 0 && silentCount === sources.length - failedCount && !tracks.length) {
-    failures.push({
-      providerId: "catalog-site",
-      message: "Каталоги ответили, но без доступного плеера или аудиоссылок — такие результаты скрыты.",
-    });
-  }
-
-  return { tracks, failures };
+  return runCatalogSearch({ query, aggregator, signal, enabledSourceIds });
 }

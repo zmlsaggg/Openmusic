@@ -35,13 +35,19 @@ Catalogue search and imports return pages, not streams. `apps/web/src/playbackRe
 2. **catalogues** — every enabled site is searched with a direct search URL (`/search?q=…`) and, only as a fallback, by discovering the site's own search form. The markup is parsed for a publicly declared audio file (`audio[src]`, `data-mp3`, `data-file`, `.mp3` links, player config in the card);
 3. **track pages** — when a search result only links to a track page, that page is read (`/api/catalog-page` on the web, the `fetch_catalog_page` command in packaged builds), every file it declares is collected — markup attributes, inline player config, escaped JSON, query parameters — and its own delivery endpoints (`/download/…`, `/play/…`, JSON player APIs, redirects to a CDN) are followed through `probe_catalog_media`. The page must contain the requested artist and title before any of its files is trusted, so a cover, a remix or unrelated noise is rejected rather than played.
 
-All three sweeps feed one queue. Candidates are scored against the request (0.62 for catalogue hits, 0.74 for providers), verified with a muted metadata probe in parallel batches of four, and the **first candidate that opens wins** — the listener never waits for the slowest source. Probe results are memoized, so a dead URL is never retried.
+All three sweeps feed one queue. Catalogue sites are streamed: as soon as one site answers, its own files are queued and probed, so a declared MP3 usually starts playing while the slowest catalogue in the list is still loading (`streamCatalogNetwork`). Candidates are scored against the request (0.62 for catalogue hits, 0.74 for providers) and verified with a muted metadata probe in parallel batches of four. Probe results are memoized, so a dead URL is never retried.
+
+Ordering: a file published by a catalogue site outranks a generic provider stream, which outranks an embed. If a provider stream verifies first while a catalogue sweep is still running, the resolver holds it for up to 1.8 s (`CATALOG_PREFERENCE_MS`) and hands over as soon as a site answers — otherwise it plays the provider stream instead of stalling.
 
 Hits are cached for 20 minutes and misses for 45 seconds — long enough to absorb a double tap, short enough that pressing play again really retries every source. The wave prefetches the next three candidates while the current track plays, so most transitions are instant.
 
 Every "no stream of its own" path goes through the same resolver: chart rows, search hits, imported catalogue tracks and the wave. Only when all three sweeps find nothing playable does the player show the source panel, with the original page and a YouTube search.
 
-Direct audio files always outrank embeds in the queue, and an embed-only queue waits up to 1.2 s for a declared file before it starts, so a catalogue MP3 that arrives in time wins. The YouTube embed is what keeps a mainstream track from ending in silence when every catalogue is blocked — it plays in the app's own player dock, never as a "open the page" card.
+Direct audio files always outrank embeds in the queue, and an embed-only queue waits up to 1.2 s for a declared file before it starts, so a catalogue MP3 that arrives in time wins. The YouTube embed is what keeps a mainstream track from ending in silence when every catalogue is blocked.
+
+## 3a. Embeds are audio sources, not windows
+
+`apps/web/src/embedBridge.ts` mounts the official YouTube (`iframe_api`) and SoundCloud (`widget api.js`) players **off-screen** in `.embed-sink`. Nothing is rendered for them: play, pause, seek, volume and the end-of-track hand-off all come from the single dock at the bottom, through `setVolume` / `seekTo` / `getCurrentTime`. The volume slider therefore drives whatever is currently playing — a local file or an embed — and there is exactly one player on screen. Sources stay attributed in Настройки → Источники.
 
 Both transports are restricted: only hosts from the catalogue allowlist, `robots.txt` respected, same-host redirects only, ≤2.5 MB and ≤8 s per page. A blocked `robots.txt` or a broken homepage never takes a source down — it only loses the form fallback.
 

@@ -33,11 +33,14 @@ import {
   Waves,
   Trophy,
   X,
+  SkipBack,
+  SkipForward,
 } from "lucide-react";
 import { useArtwork } from "./artwork";
 import { buildRadioQueue, getTasteTags, recommendTracks, type ListeningEvent, type WaveMode } from "./recommendations";
 import { fetchLiveRadioTracks, getCachedLiveRadioTracks, type LiveRadioTrack } from "./liveCatalog";
 import { markAudioDead, markAudioPlayable } from "./playability";
+import { EmbedBridge } from "./embedBridge";
 import { CHART_GENRES, fetchChartFeed, getCachedChartFeed, type ChartEntry } from "./chartsFeed";
 import { countryName, detectCountry, getSavedCountry, saveCountry, type CountryInfo } from "./locale";
 import {
@@ -619,6 +622,13 @@ export default function App() {
   const [directSourceMessage, setDirectSourceMessage] = useState("");
   const [jamendoSettingsInput, setJamendoSettingsInput] = useState("");
   const [youtubeTrack, setYoutubeTrack] = useState<FullTrackResult | null>(null);
+  /** Bumped on every embed start so re-playing the same track restarts it. */
+  const [embedNonce, setEmbedNonce] = useState(0);
+  const embedHostRef = useRef<HTMLDivElement>(null);
+  const embedBridgeRef = useRef<EmbedBridge | null>(null);
+  /** What was played before, so the back button behaves like a real player. */
+  const playbackHistoryRef = useRef<FullTrackResult[]>([]);
+  const advanceRef = useRef<() => void>(() => undefined);
   const autoPlayQueryRef = useRef<string | null>(null);
   const [currentFullTrack, setCurrentFullTrack] = useState<FullTrackResult | null>(null);
   const [streamStatus, setStreamStatus] = useState<"idle" | "connecting" | "playing" | "paused" | "error">("idle");
@@ -757,10 +767,86 @@ export default function App() {
     };
   }, [route.page, chartScope, chartGenre, country.code, openMusicChart]);
   useEffect(() => { streamStatusRef.current = streamStatus; }, [streamStatus]);
+  useEffect(() => { advanceRef.current = () => { advanceToNext(); }; });
   useEffect(() => { currentFullTrackRef.current = currentFullTrack; }, [currentFullTrack]);
   useEffect(() => {
     if (audioRef.current) audioRef.current.volume = volumePercent / 100;
+    // The embed has its own mixer; keep it on the same slider as local audio.
+    embedBridgeRef.current?.setVolume(volumePercent);
   }, [volumePercent]);
+
+  /**
+   * The YouTube / SoundCloud players live off-screen behind this bridge, so the
+   * bottom dock is the only player in the app: it owns play, pause, seek,
+   * volume and the end-of-track hand-off for every source.
+   */
+  useEffect(() => {
+    const host = embedHostRef.current;
+    if (!host) return;
+    const bridge = new EmbedBridge({
+      onTick: (tick) => {
+        setPlaybackTime(tick.time);
+        if (Number.isFinite(tick.duration) && tick.duration > 0) setPlaybackDuration(tick.duration);
+        setStreamStatus(tick.playing ? "playing" : "paused");
+      },
+      onEnded: () => advanceRef.current(),
+      onError: (message) => {
+        setStreamStatus("error");
+        setStreamMessage(message);
+      },
+    });
+    bridge.attach(host);
+    bridge.setVolume(volumePercent);
+    embedBridgeRef.current = bridge;
+    return () => {
+      embedBridgeRef.current = null;
+      bridge.detach();
+    };
+    // Mount once: the handlers read the latest state through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const bridge = embedBridgeRef.current;
+    if (!bridge) return;
+
+    if (youtubeTrack?.youtubeVideoId) {
+      setStreamStatus("connecting");
+      setStreamMessage("YouTube · звук идёт в плеер OpenMusic");
+      void bridge.loadYouTube(youtubeTrack.youtubeVideoId)
+        .then(() => setStreamStatus("playing"))
+        .catch(() => {
+          setStreamStatus("error");
+          setStreamMessage("YouTube-плеер не запустился");
+        });
+      return;
+    }
+
+    if (soundCloudTrack) {
+      setStreamStatus("connecting");
+      setStreamMessage("SoundCloud · звук идёт в плеер OpenMusic");
+      void bridge.loadSoundCloud(soundCloudTrack.sourceUrl)
+        .then(() => setStreamStatus("playing"))
+        .catch(() => {
+          setStreamStatus("error");
+          setStreamMessage("SoundCloud-плеер не запустился");
+        });
+      return;
+    }
+
+    bridge.pause();
+  }, [youtubeTrack, soundCloudTrack, embedNonce]);
+
+  /** Every track that starts playing is remembered for the back button. */
+  useEffect(() => {
+    const track = currentFullTrack;
+    if (!track) return;
+    const history = playbackHistoryRef.current;
+    const last = history[history.length - 1];
+    if (last && last.id === track.id && last.streamUrl === track.streamUrl) return;
+    history.push(track);
+    if (history.length > 40) history.shift();
+  }, [currentFullTrack]);
 
   /**
    * Browsers only allow audio playback that starts inside a user gesture. The
@@ -1353,12 +1439,13 @@ export default function App() {
       setSoundCloudTrack(null);
       setCurrentFullTrack(track);
       setYoutubeTrack(track);
+      setEmbedNonce((value) => value + 1);
       setSoundCloudTrack(null);
       setCatalogSiteTrack(null);
       setPlaybackTime(0);
       setPlaybackDuration(track.durationMs / 1000);
-      setStreamStatus("playing");
-      setStreamMessage("Официальный YouTube-плеер · полная версия");
+      setStreamStatus("connecting");
+      setStreamMessage("YouTube · звук идёт в плеер OpenMusic");
       recordChartView(track);
       return true;
     }
@@ -1402,11 +1489,12 @@ export default function App() {
       setYoutubeTrack(null);
       setCatalogSiteTrack(null);
       setSoundCloudTrack(track);
+      setEmbedNonce((value) => value + 1);
       setCurrentFullTrack(track);
       setPlaybackTime(0);
       setPlaybackDuration(track.durationMs / 1000);
-      setStreamStatus("playing");
-      setStreamMessage("Официальный SoundCloud-плеер · full track");
+      setStreamStatus("connecting");
+      setStreamMessage("SoundCloud · звук идёт в плеер OpenMusic");
       recordChartView(track);
       return true;
     }
@@ -1935,7 +2023,27 @@ export default function App() {
     }
   }
 
+  /** True while YouTube or SoundCloud is the running source. */
+  function embedIsActive(): boolean {
+    return Boolean(youtubeTrack || soundCloudTrack) &&
+      Boolean(embedBridgeRef.current) &&
+      embedBridgeRef.current?.currentKind !== "none";
+  }
+
   function togglePlayback() {
+    const bridge = embedBridgeRef.current;
+
+    if (embedIsActive() && bridge) {
+      if (streamStatus === "playing") {
+        bridge.pause();
+        setStreamStatus("paused");
+      } else {
+        bridge.play();
+        setStreamStatus("playing");
+      }
+      return;
+    }
+
     const audio = audioRef.current;
     if (!audio || !currentFullTrack) return;
 
@@ -1948,6 +2056,81 @@ export default function App() {
       audio.pause();
       setStreamStatus("paused");
     }
+  }
+
+  /** Jump inside whichever source is playing — local file or embed. */
+  function seekPlayback(seconds: number) {
+    const bridge = embedBridgeRef.current;
+    if (embedIsActive() && bridge) {
+      bridge.seek(seconds);
+    } else if (audioRef.current) {
+      audioRef.current.currentTime = seconds;
+    }
+    setPlaybackTime(Math.max(0, seconds));
+  }
+
+  /**
+   * Back like in a real player: a short rewind restarts the track, a second
+   * press goes to the track that was playing before it.
+   */
+  function playPreviousTrack() {
+    if (playbackTime > 4) {
+      seekPlayback(0);
+      return;
+    }
+
+    const history = playbackHistoryRef.current;
+    if (history.length > 1) {
+      const current = history[history.length - 1];
+      history.pop();
+      const previous = history[history.length - 1];
+      if (previous && previous.id !== current?.id) {
+        wavePlayRef.current = false;
+        void playFullTrack(previous, providerResults.tracks);
+        return;
+      }
+    }
+
+    seekPlayback(0);
+  }
+
+  /** Queue first, then the wave that is already running, then silence. */
+  function advanceToNext(): boolean {
+    if (queue.length) {
+      const [head, ...rest] = queue;
+      setQueue(rest);
+      if (head.sourceTrack) {
+        playUserTrack(head.sourceTrack);
+        return true;
+      }
+      const track = tracks.find((entry) => entry.id === head.trackId);
+      const variant = track?.variants.find((entry) => entry.id === head.variantId);
+      if (track && variant) {
+        selectTrack(track, variant);
+        return true;
+      }
+    }
+
+    // A listener who started the wave keeps rolling with it.
+    if (wavePlayRef.current && playNextWaveTrack()) return true;
+
+    // Otherwise continue with the next playable result of the same search.
+    const pool = providerResults.tracks;
+    if (currentFullTrack && pool.length > 1) {
+      const index = pool.findIndex((entry) => entry.id === currentFullTrack.id);
+      const next = pool[index + 1] ?? pool.find((entry) => entry.id !== currentFullTrack.id);
+      if (next) {
+        wavePlayRef.current = false;
+        void playFullTrack(next, pool);
+        return true;
+      }
+    }
+
+    if (playNextWaveTrack()) return true;
+
+    setStreamStatus("paused");
+    setStreamMessage("Дальше ничего нет");
+    return false;
   }
 
   function selectTrack(track: Track, _variant: Variant) {
@@ -2381,15 +2564,6 @@ export default function App() {
                       <strong>{waveNow.title}</strong>
                       <span>{waveNow.artist}</span>
                     </p>
-                    <div className="wave-stage-actions">
-                      <button className="wave-play-button" onClick={startWavePlayback}>
-                        {streamStatus === "playing" ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
-                        {streamStatus === "playing" ? "Пауза" : "Слушать"}
-                      </button>
-                      <button className="wave-icon-button" onClick={() => setRotation((value) => value + 3)} aria-label="Перестроить волну">
-                        <SlidersHorizontal size={16} />
-                      </button>
-                    </div>
                     <div className="wave-modes" role="tablist" aria-label="Режим волны">
                       {WAVE_MODES.map((mode) => {
                         const Icon = mode.icon;
@@ -2421,7 +2595,6 @@ export default function App() {
                             <strong>{track.title}</strong>
                             <span>{track.artist}</span>
                           </span>
-                          <span className="wave-upnext-reason">{recommendationReasons.get(track.id)}</span>
                         </button>
                       </li>
                     ))}
@@ -3068,7 +3241,7 @@ export default function App() {
                 </div>
 
                 <div className="settings-subsection">
-                  <div className="settings-subhead"><Youtube size={17} /><div><strong>YouTube · официальный видеоплеер</strong></div></div>
+                  <div className="settings-subhead"><Youtube size={17} /><div><strong>YouTube · источник звука</strong><span className="settings-subnote">Официальный плеер YouTube работает без окна: звук и громкость идут в общий плеер OpenMusic</span></div></div>
                   <form className="settings-inline-form" onSubmit={configureYouTube}>
                     <label className="settings-field">
                       <span>YouTube Data API v3 key · необязательно</span>
@@ -3083,7 +3256,7 @@ export default function App() {
                 </div>
 
                 <div className="settings-subsection">
-                  <div className="settings-subhead"><AudioLines size={17} /><div><strong>SoundCloud · публичный импорт</strong></div></div>
+                  <div className="settings-subhead"><AudioLines size={17} /><div><strong>SoundCloud · источник звука</strong><span className="settings-subnote">Виджет SoundCloud также отдаёт звук в общий плеер</span></div></div>
                   <a className="manage-sources-link" href="#/imports"><Link2 size={14} /> Импортировать SoundCloud <ArrowRight size={14} /></a>
                 </div>
 
@@ -3152,82 +3325,12 @@ export default function App() {
         </div>
       </main>
 
-      {youtubeTrack && youtubeTrack.youtubeVideoId && (
-        <aside className="youtube-player-dock" aria-label="Официальный YouTube-плеер">
-          <div className="youtube-player-head">
-            <div><strong>{youtubeTrack.title}</strong><span>{youtubeTrack.artist} · полный ролик с YouTube</span></div>
-            <button className="icon-button" onClick={() => {
-              setYoutubeTrack(null);
-              setCurrentFullTrack((current) => current?.providerId === "youtube" ? null : current);
-              setStreamStatus("idle");
-              setStreamMessage("");
-            }} aria-label="Закрыть видеоплеер"><X size={16} /></button>
-          </div>
-          <iframe
-            src={"https://www.youtube-nocookie.com/embed/" + encodeURIComponent(youtubeTrack.youtubeVideoId) + "?autoplay=1&playsinline=1&rel=0"}
-            title={youtubeTrack.title + " — " + youtubeTrack.artist}
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            referrerPolicy="strict-origin-when-cross-origin"
-            allowFullScreen
-          />
-          <a href={youtubeTrack.sourceUrl} target="_blank" rel="noreferrer" onClick={(event) => { if (isTauri()) { event.preventDefault(); openExternalPage(youtubeTrack.sourceUrl); } }}>Открыть на YouTube <ExternalLink size={12} /></a>
-        </aside>
-      )}
-
-      {catalogSiteTrack && (
-        <aside className="youtube-player-dock catalog-site-player-dock" aria-label="Источник трека">
-          <div className="youtube-player-head">
-            <div><strong>{catalogSiteTrack.title}</strong><span>{catalogSiteTrack.artist} · {catalogSiteTrack.providerName}</span></div>
-            <button className="icon-button" onClick={() => {
-              setCatalogSiteTrack(null);
-              setCurrentFullTrack((current) => current?.providerId === "catalog-site" ? null : current);
-              setStreamStatus("idle");
-              setStreamMessage("");
-            }} aria-label="Закрыть панель источника"><X size={16} /></button>
-          </div>
-          <div className="catalog-site-fallback">
-            {catalogSiteTrack.artworkUrl && (
-              <img src={catalogSiteTrack.artworkUrl} alt="" loading="lazy" />
-            )}
-            <div>
-              <p>Только страница трека, полного потока нет. Открой источник или повтори позже.</p>
-              <div className="catalog-site-actions">
-                <button className="primary-button" onClick={() => openExternalPage(catalogSiteTrack.sourceUrl)}>
-                  Открыть страницу трека <ExternalLink size={14} />
-                </button>
-                <button
-                  onClick={() => openExternalPage(
-                    "https://music.youtube.com/search?q=" + encodeURIComponent(catalogSiteTrack.artist + " " + catalogSiteTrack.title),
-                  )}
-                >
-                  Найти на YouTube <ExternalLink size={14} />
-                </button>
-              </div>
-            </div>
-          </div>
-        </aside>
-      )}
-
-      {soundCloudTrack && (
-        <aside className="youtube-player-dock soundcloud-player-dock" aria-label="Официальный SoundCloud-плеер">
-          <div className="youtube-player-head">
-            <div><strong>{soundCloudTrack.title}</strong><span>{soundCloudTrack.artist} · SoundCloud full track</span></div>
-            <button className="icon-button" onClick={() => {
-              setSoundCloudTrack(null);
-              setCurrentFullTrack((current) => current?.providerId === "soundcloud" ? null : current);
-              setStreamStatus("idle");
-              setStreamMessage("");
-            }} aria-label="Закрыть SoundCloud-плеер"><X size={16} /></button>
-          </div>
-          <iframe
-            src={"https://w.soundcloud.com/player/?url=" + encodeURIComponent(soundCloudTrack.sourceUrl) + "&auto_play=true&hide_related=true&show_comments=false&show_user=true&show_reposts=false&visual=false"}
-            title={soundCloudTrack.title + " — " + soundCloudTrack.artist}
-            allow="autoplay"
-            referrerPolicy="strict-origin-when-cross-origin"
-          />
-          <a href={soundCloudTrack.sourceUrl} target="_blank" rel="noreferrer" onClick={(event) => { if (isTauri()) { event.preventDefault(); openExternalPage(soundCloudTrack.sourceUrl); } }}>Открыть оригинал на SoundCloud <ExternalLink size={12} /></a>
-        </aside>
-      )}
+      {/*
+        No second player on screen: the official YouTube / SoundCloud players
+        run inside this off-screen sink and feed the dock at the bottom. The
+        source attribution stays in Настройки → Источники.
+      */}
+      <div className="embed-sink" ref={embedHostRef} aria-hidden="true" />
 
       <audio
         ref={audioRef}
@@ -3247,12 +3350,10 @@ export default function App() {
           setStreamStatus("paused");
           recordListeningEvent(selectedTrack.id, "finish", 1);
           if (playbackWatchRef.current) playbackWatchRef.current.recorded = true;
-          if (wavePlayRef.current) {
-            // Continuous wave: queue the next recommendation automatically.
-            window.setTimeout(() => {
-              playNextWaveTrack();
-            }, 350);
-          }
+          // Continuous listening: queue first, then the running wave.
+          window.setTimeout(() => {
+            advanceToNext();
+          }, 350);
         }}
         onError={() => {
           if (streamStatus !== "playing" || !currentFullTrack || (currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio")) return;
@@ -3279,28 +3380,52 @@ export default function App() {
               <div className="player-cover remote-player-fallback"><AudioLines size={20} /></div>
             )
           ) : <CoverArt track={selectedTrack} className="player-cover" />}
+          <div className={"player-equalizer" + (streamStatus === "playing" ? " active" : "")} aria-hidden="true">
+            {visualizerLevels.map((level, index) => <span key={index} style={{ height: Math.max(3, Math.round(level * 20)) + "px" }} />)}
+          </div>
           <div className="player-track-copy">
             <strong>{currentFullTrack?.title ?? selectedTrack.title}</strong>
             <span>{currentFullTrack?.artist ?? selectedTrack.artist}</span>
+            {(streamStatus === "error" || streamStatus === "connecting") && streamMessage && (
+              <span className={"player-note" + (streamStatus === "error" ? " is-error" : "")}>{streamMessage}</span>
+            )}
+            {catalogSiteTrack && streamStatus !== "playing" && (
+              <button
+                className="player-note player-note-action"
+                onClick={() => openExternalPage(catalogSiteTrack.sourceUrl)}
+              >
+                Только страница трека · открыть <ExternalLink size={11} />
+              </button>
+            )}
           </div>
-          <div className={"player-equalizer" + (streamStatus === "playing" ? " active" : "")} aria-label="Эквалайзер воспроизведения">
-            {visualizerLevels.map((level, index) => <span key={index} style={{ height: Math.max(3, Math.round(level * 22)) + "px" }} />)}
-          </div>
-          {!currentFullTrack && (
-            <button className={"player-like" + (likedIds.includes(selectedTrack.id) ? " active" : "")} onClick={() => toggleLike(selectedTrack.id)} aria-label="Нравится">
-              <Heart size={17} fill={likedIds.includes(selectedTrack.id) ? "currentColor" : "none"} />
-            </button>
-          )}
+          <button
+            className={"player-like" + (likedIds.includes(currentFullTrack?.id ?? selectedTrack.id) ? " active" : "")}
+            onClick={() => toggleLike(currentFullTrack?.id ?? selectedTrack.id)}
+            aria-label="Нравится"
+          >
+            <Heart size={17} fill={likedIds.includes(currentFullTrack?.id ?? selectedTrack.id) ? "currentColor" : "none"} />
+          </button>
         </div>
+
         <div className="player-center">
-          <div className="player-state">
-            <span className={"player-live-dot" + (streamStatus === "playing" ? " playing" : "")} />
-            {currentFullTrack ? (streamMessage || currentFullTrack.providerName) : (streamStatus === "error" ? streamMessage : "Нажми на трек — ищем полную версию в источниках")}
-          </div>
           <div className="player-controls">
-            <button className="player-play" onClick={togglePlayback} disabled={!currentFullTrack || (currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio") || streamStatus === "connecting"} aria-label={streamStatus === "playing" ? "Пауза" : "Воспроизвести"}>
-              {streamStatus === "playing" ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
+            <button className="player-skip" onClick={playPreviousTrack} aria-label="Предыдущий трек" title="Предыдущий">
+              <SkipBack size={18} fill="currentColor" />
             </button>
+            <button
+              className="player-play"
+              onClick={togglePlayback}
+              disabled={!currentFullTrack || streamStatus === "connecting" || currentFullTrack.playbackKind === "site"}
+              aria-label={streamStatus === "playing" ? "Пауза" : "Воспроизвести"}
+            >
+              {streamStatus === "playing" ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
+            </button>
+            <button className="player-skip" onClick={() => { advanceToNext(); }} aria-label="Следующий трек" title="Следующий">
+              <SkipForward size={18} fill="currentColor" />
+            </button>
+          </div>
+          <div className="player-progress-row">
+            <span className="player-time">{formatDuration(playbackTime * 1000)}</span>
             <input
               className="player-progress"
               type="range"
@@ -3308,17 +3433,14 @@ export default function App() {
               max={Math.max(1, playbackDuration)}
               step={0.1}
               value={Math.min(playbackTime, playbackDuration || 0)}
-              disabled={!currentFullTrack || (currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio") || !Number.isFinite(playbackDuration) || playbackDuration <= 0}
-              onChange={(event) => {
-                const nextTime = Number(event.target.value);
-                if (audioRef.current) audioRef.current.currentTime = nextTime;
-                setPlaybackTime(nextTime);
-              }}
+              disabled={!currentFullTrack || !Number.isFinite(playbackDuration) || playbackDuration <= 0}
+              onChange={(event) => seekPlayback(Number(event.target.value))}
               aria-label="Позиция воспроизведения"
             />
-            <span className="player-time">{formatDuration(playbackTime * 1000)}</span>
+            <span className="player-time">{formatDuration((playbackDuration || 0) * 1000)}</span>
           </div>
         </div>
+
         <div className="player-end">
           <label className="player-volume-control" title={"Громкость: " + volumePercent + "%"}>
             {volumePercent === 0 ? <VolumeX size={16} /> : volumePercent < 50 ? <Volume1 size={16} /> : <Volume2 size={16} />}
@@ -3328,14 +3450,13 @@ export default function App() {
               max={100}
               step={1}
               value={volumePercent}
-              disabled={Boolean(currentFullTrack && currentFullTrack.playbackKind && currentFullTrack.playbackKind !== "audio")}
               onChange={(event) => setVolumePercent(Number(event.target.value))}
               aria-label="Громкость воспроизведения"
             />
             <span>{volumePercent}%</span>
           </label>
-          <button onClick={() => currentFullTrack ? addFullTrackToQueue(currentFullTrack) : addToQueue(selectedTrack, selectedVariant)}>
-            <Plus size={16} /> В очередь
+          <button onClick={() => currentFullTrack ? addFullTrackToQueue(currentFullTrack) : addToQueue(selectedTrack, selectedVariant)} aria-label="Добавить в очередь">
+            <Plus size={16} />
           </button>
           <button className={queueOpen ? "active" : ""} onClick={() => setQueueOpen((value) => !value)} aria-label="Открыть очередь">
             <ListMusic size={18} /><span>{queue.length}</span>
