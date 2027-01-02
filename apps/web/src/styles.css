@@ -808,7 +808,7 @@ h1, h2, h3 { letter-spacing: -.03em; }
 .player-volume-control > span { width: 30px; color: var(--subtle); text-align: right; font: 10px "IBM Plex Mono", monospace; }
 .queue-drawer {
   position: fixed;
-  z-index: 11;
+  z-index: 45;
   right: 20px;
   bottom: calc(var(--player) + 12px);
   width: min(370px, calc(100vw - 28px));
@@ -1455,13 +1455,13 @@ h1, h2, h3 { letter-spacing: -.03em; }
  */
 .embed-sink {
   position: fixed;
-  z-index: -1;
-  left: -9999px;
-  top: 0;
-  width: 320px;
-  height: 200px;
+  z-index: 0;
+  left: 0;
+  bottom: 0;
+  width: 240px;
+  height: 135px;
   overflow: hidden;
-  opacity: .01;
+  opacity: 0;
   pointer-events: none;
 }
 .embed-sink iframe,
@@ -1492,3 +1492,204 @@ html { scroll-behavior: smooth; }
 
 /* Never animate non-visual nodes. */
 audio, video { animation: none !important; }
+
+/* Full-screen player ----------------------------------------------------- */
+/*
+ * The dock is the compact view; this is the one that fills the screen. The
+ * artwork sits in the middle of a slowly rotating ring, the cover breathes while
+ * music runs, and the blurred copy of the cover drifts behind everything.
+ */
+@keyframes np-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes np-rise { from { opacity: 0; transform: translateY(18px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes np-spin { to { transform: rotate(360deg); } }
+@keyframes np-drift {
+  0% { transform: scale(1.18) translate3d(-1.5%, -1%, 0); }
+  100% { transform: scale(1.26) translate3d(1.5%, 1.5%, 0); }
+}
+@keyframes np-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.025); } }
+
+.now-playing {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: #06090b;
+  animation: np-in var(--dur-2) var(--ease) both;
+}
+.np-backdrop {
+  position: absolute;
+  inset: -14%;
+  background-size: cover;
+  background-position: center;
+  filter: blur(72px) saturate(170%) brightness(.5);
+  opacity: .8;
+  animation: np-drift 30s ease-in-out infinite alternate;
+}
+.now-playing::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(120% 90% at 50% 0%, rgba(77, 201, 255, .1), transparent 60%),
+    linear-gradient(180deg, rgba(4, 7, 9, .35), rgba(4, 7, 9, .86));
+}
+
+.np-body {
+  position: relative;
+  z-index: 1;
+  width: min(580px, 92vw);
+  max-height: 96dvh;
+  display: grid;
+  gap: clamp(12px, 2vh, 24px);
+  justify-items: center;
+  padding: 14px 0 24px;
+  animation: np-rise var(--dur-3) var(--ease-out) both;
+}
+
+.np-bar { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.np-bar-title { min-width: 0; display: grid; justify-items: center; gap: 2px; text-align: center; }
+.np-bar-title span { color: var(--subtle); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
+.np-bar-title strong { overflow: hidden; max-width: 44vw; color: var(--text); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.np-icon {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: rgba(255, 255, 255, .04);
+  transition: color var(--dur-2) var(--ease), background-color var(--dur-2) var(--ease), transform var(--dur-1) var(--ease);
+}
+.np-icon:hover { color: var(--text); background: rgba(255, 255, 255, .09); }
+.np-icon:active { transform: scale(.93); }
+.np-icon.active { color: var(--accent); }
+
+.np-stage {
+  width: min(44vh, 360px);
+  max-width: 74vw;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+}
+.np-orbit { position: relative; width: 100%; height: 100%; display: grid; place-items: center; }
+.np-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    rgba(77, 201, 255, 0) 0deg,
+    rgba(77, 201, 255, .65) 40deg,
+    rgba(77, 201, 255, .05) 120deg,
+    rgba(77, 201, 255, 0) 220deg,
+    rgba(77, 201, 255, .35) 320deg,
+    rgba(77, 201, 255, 0) 360deg
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
+  animation: np-spin 9s linear infinite;
+  animation-play-state: paused;
+  opacity: .9;
+}
+.np-orbit.is-playing .np-ring { animation-play-state: running; }
+.np-orb { position: absolute; inset: 0; animation: np-spin 18s linear infinite; animation-play-state: paused; }
+.np-orbit.is-playing .np-orb { animation-play-state: running; }
+.np-orb::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 18px rgba(77, 201, 255, .95);
+}
+.np-cover {
+  width: 78%;
+  height: 78%;
+  border-radius: 22px;
+  box-shadow: 0 46px 90px -34px rgba(0, 0, 0, .95), 0 0 0 1px rgba(255, 255, 255, .07);
+}
+.np-orbit.is-playing .np-cover { animation: np-breathe 7s var(--ease) infinite; }
+
+.np-meta { display: grid; gap: 4px; justify-items: center; text-align: center; }
+.np-meta h2 { max-width: 88vw; margin: 0; overflow: hidden; color: var(--text); font: 800 clamp(20px, 3vw, 27px)/1.15 Manrope, sans-serif; letter-spacing: -.02em; text-overflow: ellipsis; white-space: nowrap; }
+.np-meta p { margin: 0; color: var(--muted); font-size: 13px; }
+.np-note { color: var(--subtle); font-size: 11px; }
+.np-note.is-error { color: #f095a0; }
+
+.np-progress { width: 100%; display: grid; gap: 6px; }
+.np-progress input[type="range"] { width: 100%; height: 5px; accent-color: var(--accent); cursor: pointer; }
+.np-times { display: flex; justify-content: space-between; color: var(--subtle); font: 10px "IBM Plex Mono", monospace; }
+
+.np-controls { display: flex; align-items: center; justify-content: center; gap: clamp(10px, 3vw, 22px); }
+.np-side, .np-skip {
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: transparent;
+  transition: color var(--dur-2) var(--ease), transform var(--dur-1) var(--ease), background-color var(--dur-2) var(--ease);
+}
+.np-side { width: 44px; height: 44px; }
+.np-skip { width: 52px; height: 52px; color: var(--text); }
+.np-side:hover, .np-skip:hover { color: var(--text); background: rgba(255, 255, 255, .07); }
+.np-side:active, .np-skip:active { transform: scale(.92); }
+.np-side.active { color: var(--like); }
+.np-play {
+  width: 74px;
+  height: 74px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--accent-ink);
+  background: var(--accent);
+  box-shadow: 0 18px 44px -18px rgba(77, 201, 255, .9);
+  transition: transform var(--dur-2) var(--ease-out), background-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
+}
+.np-play:hover { transform: scale(1.05); background: var(--accent-soft); }
+.np-play:active { transform: scale(.96); }
+.np-play:disabled { opacity: .5; box-shadow: none; }
+
+.np-volume { width: min(300px, 70vw); display: flex; }
+.np-volume input[type="range"] { width: 100%; height: 4px; accent-color: var(--accent); cursor: pointer; }
+
+/* The dock's track block became the way into the full-screen player. */
+.player-track { width: 100%; padding: 0; border: 0; color: inherit; background: transparent; text-align: left; cursor: pointer; border-radius: 10px; transition: background-color var(--dur-2) var(--ease); }
+.player-track:hover { background: rgba(255, 255, 255, .04); }
+.player-expand { flex: none; color: var(--subtle); opacity: 0; transition: opacity var(--dur-2) var(--ease), transform var(--dur-2) var(--ease); }
+.player-track:hover .player-expand { opacity: 1; transform: translateY(-1px); }
+@media (max-width: 720px) { .player-expand { display: none; } }
+
+/* Slow aurora behind the wave hero: motion you feel, not motion you read. */
+@keyframes hero-aurora { to { transform: rotate(360deg); } }
+.wave-hero::after {
+  content: "";
+  position: absolute;
+  inset: -55% -25%;
+  z-index: 0;
+  pointer-events: none;
+  opacity: .45;
+  background: conic-gradient(
+    from 0deg,
+    rgba(77, 201, 255, .16),
+    rgba(77, 201, 255, 0) 28%,
+    rgba(122, 92, 255, .12) 52%,
+    rgba(77, 201, 255, 0) 76%,
+    rgba(77, 201, 255, .12)
+  );
+  filter: blur(46px);
+  animation: hero-aurora 42s linear infinite;
+}
+.wave-hero > * { position: relative; z-index: 1; }

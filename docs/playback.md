@@ -47,9 +47,17 @@ Direct audio files always outrank embeds in the queue, and an embed-only queue w
 
 ## 3a. Embeds are audio sources, not windows
 
-`apps/web/src/embedBridge.ts` mounts the official YouTube (`iframe_api`) and SoundCloud (`widget api.js`) players **off-screen** in `.embed-sink`. Nothing is rendered for them: play, pause, seek, volume and the end-of-track hand-off all come from the single dock at the bottom, through `setVolume` / `seekTo` / `getCurrentTime`. The volume slider therefore drives whatever is currently playing — a local file or an embed — and there is exactly one player on screen. Sources stay attributed in Настройки → Источники.
+`apps/web/src/embedBridge.ts` mounts the official YouTube and SoundCloud embeds **transparently inside the page** (`.embed-sink`: 240×135, `opacity: 0`, `pointer-events: none`). Nothing of the embed is visible; there is one player on screen and it is ours.
 
-Both transports are restricted: only hosts from the catalogue allowlist, `robots.txt` respected, same-host redirects only, ≤2.5 MB and ≤8 s per page. A blocked `robots.txt` or a broken homepage never takes a source down — it only loses the form fallback.
+- The YouTube iframe keeps the exact host that always worked — `youtube-nocookie.com/embed/<id>` — with `controls=0&enablejsapi=1&playsinline=1&autoplay=1`. No external `iframe_api` script, so a WebView that refuses third-party scripts cannot break playback.
+- Controls travel over `postMessage`: `playVideo`, `pauseVideo`, `seekTo`, `setVolume`, `unMute`. The embed answers with `infoDelivery` (position, duration, state) after a `listening` handshake, and the end-of-track hand-off comes from `playerState === 0`. SoundCloud uses the same approach through its widget URL and `setVolume` / `seekTo` / `playProgress`.
+- If a WebView swallows the handshake, a local wall-clock estimate keeps the progress bar and the skip button honest instead of freezing, and the volume slider still drives the embed.
+
+## 3b. The full-screen player
+
+Clicking the dock's track block opens `.now-playing`: the cover in the middle of a rotating ring with an orbiting dot, a blurred drifting copy of the cover behind it, large transport controls, like, volume and the queue. The dock stays the compact view of exactly the same state.
+
+Sources stay attributed in Настройки → Источники, and every one of the 55 catalogue sites ships enabled by default (`openmusic:catalog-enabled-sources:v2`), so the router no longer quietly prefers a single provider.
 
 ## 4. Wave playback
 

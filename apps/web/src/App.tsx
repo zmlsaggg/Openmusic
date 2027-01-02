@@ -35,6 +35,8 @@ import {
   X,
   SkipBack,
   SkipForward,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { useArtwork } from "./artwork";
 import { buildRadioQueue, getTasteTags, recommendTracks, type ListeningEvent, type WaveMode } from "./recommendations";
@@ -581,7 +583,7 @@ export default function App() {
   const [providerSearchLoading, setProviderSearchLoading] = useState(false);
   const [artistProfileTracks, setArtistProfileTracks] = useState<FullTrackResult[]>([]);
   const [artistProfileLoading, setArtistProfileLoading] = useState(false);
-  const [enabledCatalogSources, setEnabledCatalogSources] = useState<string[]>(() => readStorage("openmusic:catalog-enabled-sources", DEFAULT_ENABLED_CATALOG_SOURCE_IDS));
+  const [enabledCatalogSources, setEnabledCatalogSources] = useState<string[]>(() => readStorage("openmusic:catalog-enabled-sources:v2", DEFAULT_ENABLED_CATALOG_SOURCE_IDS));
   const [sourceCheckQuery, setSourceCheckQuery] = useState("Arctic Monkeys 505");
   const [sourceCheckRows, setSourceCheckRows] = useState<CatalogSourceDiagnostic[]>([]);
   const [sourceCheckBusy, setSourceCheckBusy] = useState(false);
@@ -624,6 +626,7 @@ export default function App() {
   const [youtubeTrack, setYoutubeTrack] = useState<FullTrackResult | null>(null);
   /** Bumped on every embed start so re-playing the same track restarts it. */
   const [embedNonce, setEmbedNonce] = useState(0);
+  const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const embedHostRef = useRef<HTMLDivElement>(null);
   const embedBridgeRef = useRef<EmbedBridge | null>(null);
   /** What was played before, so the back button behaves like a real player. */
@@ -686,7 +689,7 @@ export default function App() {
   useEffect(() => writeStorage("openmusic:recent", recentIds), [recentIds]);
   useEffect(() => writeStorage("openmusic:playlists", playlists), [playlists]);
   useEffect(() => writeStorage("openmusic:profile-name", profileName.trim() || "Гость"), [profileName]);
-  useEffect(() => writeStorage("openmusic:catalog-enabled-sources", enabledCatalogSources), [enabledCatalogSources]);
+  useEffect(() => writeStorage("openmusic:catalog-enabled-sources:v2", enabledCatalogSources), [enabledCatalogSources]);
   useEffect(() => writeStorage("openmusic:volume", volumePercent), [volumePercent]);
   useEffect(() => writeStorage("openmusic:imported-collections", importedCollections), [importedCollections]);
   useEffect(() => writeStorage("openmusic:radio-events", radioEvents), [radioEvents]);
@@ -768,6 +771,19 @@ export default function App() {
   }, [route.page, chartScope, chartGenre, country.code, openMusicChart]);
   useEffect(() => { streamStatusRef.current = streamStatus; }, [streamStatus]);
   useEffect(() => { advanceRef.current = () => { advanceToNext(); }; });
+
+  useEffect(() => {
+    if (!nowPlayingOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setNowPlayingOpen(false);
+      if (event.key === " " && event.target === document.body) {
+        event.preventDefault();
+        togglePlayback();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
   useEffect(() => { currentFullTrackRef.current = currentFullTrack; }, [currentFullTrack]);
   useEffect(() => {
     if (audioRef.current) audioRef.current.volume = volumePercent / 100;
@@ -812,24 +828,24 @@ export default function App() {
 
     if (youtubeTrack?.youtubeVideoId) {
       setStreamStatus("connecting");
-      setStreamMessage("YouTube · звук идёт в плеер OpenMusic");
+      setStreamMessage("");
       void bridge.loadYouTube(youtubeTrack.youtubeVideoId)
         .then(() => setStreamStatus("playing"))
         .catch(() => {
           setStreamStatus("error");
-          setStreamMessage("YouTube-плеер не запустился");
+          setStreamMessage("YouTube не запустился — пробуем другой источник");
         });
       return;
     }
 
     if (soundCloudTrack) {
       setStreamStatus("connecting");
-      setStreamMessage("SoundCloud · звук идёт в плеер OpenMusic");
+      setStreamMessage("");
       void bridge.loadSoundCloud(soundCloudTrack.sourceUrl)
         .then(() => setStreamStatus("playing"))
         .catch(() => {
           setStreamStatus("error");
-          setStreamMessage("SoundCloud-плеер не запустился");
+          setStreamMessage("SoundCloud не запустился");
         });
       return;
     }
@@ -3371,8 +3387,118 @@ export default function App() {
         }}
       />
 
+      {nowPlayingOpen && (
+        <section className="now-playing" role="dialog" aria-modal="true" aria-label="Сейчас играет">
+          {currentFullTrack?.artworkUrl && (
+            <div
+              className="np-backdrop"
+              style={{ backgroundImage: "url(" + currentFullTrack.artworkUrl + ")" }}
+              aria-hidden="true"
+            />
+          )}
+          <div className="np-body">
+            <header className="np-bar">
+              <button className="np-icon" onClick={() => setNowPlayingOpen(false)} aria-label="Свернуть плеер">
+                <ChevronDown size={22} />
+              </button>
+              <div className="np-bar-title">
+                <span>Сейчас играет</span>
+                <strong>{currentFullTrack?.providerName ?? "OpenMusic"}</strong>
+              </div>
+              <button className={"np-icon" + (queueOpen ? " active" : "")} onClick={() => setQueueOpen((value) => !value)} aria-label="Очередь">
+                <ListMusic size={20} />
+              </button>
+            </header>
+
+            <div className="np-stage">
+              <div className={"np-orbit" + (streamStatus === "playing" ? " is-playing" : "")}>
+                <span className="np-ring" aria-hidden="true" />
+                <span className="np-orb" aria-hidden="true" />
+                <RemoteCover
+                  artist={currentFullTrack?.artist ?? selectedTrack.artist}
+                  title={currentFullTrack?.title ?? selectedTrack.title}
+                  knownUrl={currentFullTrack?.artworkUrl}
+                  className="np-cover"
+                />
+              </div>
+            </div>
+
+            <div className="np-meta">
+              <h2>{currentFullTrack?.title ?? selectedTrack.title}</h2>
+              <p>{currentFullTrack?.artist ?? selectedTrack.artist}</p>
+              {(streamStatus === "error" || streamStatus === "connecting") && streamMessage && (
+                <span className={"np-note" + (streamStatus === "error" ? " is-error" : "")}>{streamMessage}</span>
+              )}
+            </div>
+
+            <div className="np-progress">
+              <input
+                type="range"
+                min={0}
+                max={Math.max(1, playbackDuration)}
+                step={0.1}
+                value={Math.min(playbackTime, playbackDuration || 0)}
+                disabled={!currentFullTrack || !Number.isFinite(playbackDuration) || playbackDuration <= 0}
+                onChange={(event) => seekPlayback(Number(event.target.value))}
+                aria-label="Позиция воспроизведения"
+              />
+              <div className="np-times">
+                <span>{formatDuration(playbackTime * 1000)}</span>
+                <span>{formatDuration((playbackDuration || 0) * 1000)}</span>
+              </div>
+            </div>
+
+            <div className="np-controls">
+              <button
+                className={"np-side" + (likedIds.includes(currentFullTrack?.id ?? selectedTrack.id) ? " active" : "")}
+                onClick={() => toggleLike(currentFullTrack?.id ?? selectedTrack.id)}
+                aria-label="Нравится"
+              >
+                <Heart size={20} fill={likedIds.includes(currentFullTrack?.id ?? selectedTrack.id) ? "currentColor" : "none"} />
+              </button>
+              <button className="np-skip" onClick={playPreviousTrack} aria-label="Предыдущий трек">
+                <SkipBack size={26} fill="currentColor" />
+              </button>
+              <button
+                className="np-play"
+                onClick={togglePlayback}
+                disabled={!currentFullTrack || streamStatus === "connecting" || currentFullTrack.playbackKind === "site"}
+                aria-label={streamStatus === "playing" ? "Пауза" : "Воспроизвести"}
+              >
+                {streamStatus === "playing" ? <Pause size={30} fill="currentColor" /> : <Play size={30} fill="currentColor" />}
+              </button>
+              <button className="np-skip" onClick={() => { advanceToNext(); }} aria-label="Следующий трек">
+                <SkipForward size={26} fill="currentColor" />
+              </button>
+              <button className="np-side" onClick={() => setVolumePercent((value) => (value > 0 ? 0 : 80))} aria-label="Выключить звук">
+                {volumePercent === 0 ? <VolumeX size={20} /> : volumePercent < 50 ? <Volume1 size={20} /> : <Volume2 size={20} />}
+              </button>
+            </div>
+
+            <label className="np-volume">
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={volumePercent}
+                onChange={(event) => setVolumePercent(Number(event.target.value))}
+                aria-label="Громкость"
+              />
+            </label>
+          </div>
+        </section>
+      )}
+
       <footer className="player-bar">
-        <div className="player-track">
+        <div
+          className="player-track"
+          role="button"
+          tabIndex={0}
+          onClick={() => setNowPlayingOpen(true)}
+          onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setNowPlayingOpen(true); }}
+          aria-label="Открыть плеер"
+        >
           {currentFullTrack ? (
             currentFullTrack.artworkUrl ? (
               <img className="player-cover remote-player-cover" src={currentFullTrack.artworkUrl} alt="" />
@@ -3392,7 +3518,7 @@ export default function App() {
             {catalogSiteTrack && streamStatus !== "playing" && (
               <button
                 className="player-note player-note-action"
-                onClick={() => openExternalPage(catalogSiteTrack.sourceUrl)}
+                onClick={(event) => { event.stopPropagation(); openExternalPage(catalogSiteTrack.sourceUrl); }}
               >
                 Только страница трека · открыть <ExternalLink size={11} />
               </button>
@@ -3400,11 +3526,12 @@ export default function App() {
           </div>
           <button
             className={"player-like" + (likedIds.includes(currentFullTrack?.id ?? selectedTrack.id) ? " active" : "")}
-            onClick={() => toggleLike(currentFullTrack?.id ?? selectedTrack.id)}
+            onClick={(event) => { event.stopPropagation(); toggleLike(currentFullTrack?.id ?? selectedTrack.id); }}
             aria-label="Нравится"
           >
             <Heart size={17} fill={likedIds.includes(currentFullTrack?.id ?? selectedTrack.id) ? "currentColor" : "none"} />
           </button>
+          <ChevronUp size={15} className="player-expand" aria-hidden="true" />
         </div>
 
         <div className="player-center">
