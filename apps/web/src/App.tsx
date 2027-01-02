@@ -43,6 +43,7 @@ import { buildRadioQueue, getTasteTags, recommendTracks, type ListeningEvent, ty
 import { fetchLiveRadioTracks, getCachedLiveRadioTracks, type LiveRadioTrack } from "./liveCatalog";
 import { markAudioDead, markAudioPlayable } from "./playability";
 import { EmbedBridge } from "./embedBridge";
+import { readAccount, readBackend, signIn, signOut, signUp, type Account } from "./auth";
 import { CHART_GENRES, fetchChartFeed, getCachedChartFeed, type ChartEntry } from "./chartsFeed";
 import { countryName, detectCountry, getSavedCountry, saveCountry, type CountryInfo } from "./locale";
 import {
@@ -402,6 +403,42 @@ function writeStorage(key: string, value: unknown) {
   }
 }
 
+/** "Artist — Title" folded to letters and digits: two sources, one song. */
+function trackKey(track: { artist: string; title: string }): string {
+  return (track.artist + " " + track.title)
+    .toLocaleLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+/** Keeps the first copy of every song, whatever source it came from. */
+function uniqueBySong<T extends { artist: string; title: string }>(items: T[]): T[] {
+  const seen = new Set<string>();
+  const output: T[] = [];
+  for (const item of items) {
+    const key = trackKey(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    output.push(item);
+  }
+  return output;
+}
+
+/** Deterministic cover for tracks that have no artwork anywhere. */
+function coverHue(seed: string): number {
+  let hash = 0;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash = (hash * 31 + seed.charCodeAt(index)) % 360;
+  }
+  return hash;
+}
+
+function coverInitials(title: string, artist: string): string {
+  const first = (title.trim()[0] ?? "").toLocaleUpperCase();
+  const second = (artist.trim()[0] ?? "").toLocaleUpperCase();
+  return (first + second) || "♪";
+}
+
 function CoverArt({ track, className = "" }: { track: Track; className?: string }) {
   return <RemoteCover artist={track.artist} title={track.title} album={track.album} knownUrl={track.artworkUrl} className={className} />;
 }
@@ -436,7 +473,18 @@ function RemoteCover({
               artwork.onError();
             }}
           />
-        : <span className="art-fallback"><AudioLines size={18} /></span>}
+        : (
+          <span
+            className="art-fallback art-initials"
+            style={{
+              backgroundImage:
+                "linear-gradient(140deg, hsl(" + coverHue(artist + title) + " 62% 26%), hsl(" +
+                (coverHue(title + artist) + 42) + " 55% 13%))",
+            }}
+          >
+            <b>{coverInitials(title, artist)}</b>
+          </span>
+        )}
     </div>
   );
 }
@@ -627,6 +675,15 @@ export default function App() {
   /** Bumped on every embed start so re-playing the same track restarts it. */
   const [embedNonce, setEmbedNonce] = useState(0);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [npCoverSize, setNpCoverSize] = useState<"s" | "m" | "l">("m");
+  const [account, setAccount] = useState<Account | null>(() => readAccount());
+  const [authBackend, setAuthBackend] = useState<string>(() => readBackend());
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authMessage, setAuthMessage] = useState("");
+  const [outputDevices, setOutputDevices] = useState<{ id: string; label: string }[]>([]);
+  const [outputDeviceId, setOutputDeviceId] = useState("default");
   const embedHostRef = useRef<HTMLDivElement>(null);
   const embedBridgeRef = useRef<EmbedBridge | null>(null);
   /** What was played before, so the back button behaves like a real player. */
@@ -642,7 +699,7 @@ export default function App() {
     const saved = readStorage("openmusic:volume", 80);
     return Math.max(0, Math.min(100, Number(saved) || 0));
   });
-  const [visualizerLevels, setVisualizerLevels] = useState<number[]>(Array(7).fill(0));
+  const equalizerRef = useRef<HTMLDivElement>(null);
   const trayRef = useRef<TrayIcon | null>(null);
   const audioUnlockedRef = useRef(false);
   const visualizerLevelsRef = useRef<number[]>(Array(7).fill(0));
@@ -771,6 +828,22 @@ export default function App() {
   }, [route.page, chartScope, chartGenre, country.code, openMusicChart]);
   useEffect(() => { streamStatusRef.current = streamStatus; }, [streamStatus]);
   useEffect(() => { advanceRef.current = () => { advanceToNext(); }; });
+
+  useEffect(() => {
+    if (!nowPlayingOpen) return;
+    let active = true;
+    void navigator.mediaDevices?.enumerateDevices()
+      .then((devices) => {
+        if (!active) return;
+        setOutputDevices(
+          devices
+            .filter((device) => device.kind === "audiooutput")
+            .map((device, index) => ({ id: device.deviceId, label: device.label || "Аудиовыход " + (index + 1) })),
+        );
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [nowPlayingOpen]);
 
   useEffect(() => {
     if (!nowPlayingOpen) return;
@@ -1003,7 +1076,12 @@ export default function App() {
         return target > old ? old * 0.3 + target * 0.7 : old * 0.76 + target * 0.24;
       });
       visualizerLevelsRef.current = next;
-      setVisualizerLevels(next);
+      const bars = equalizerRef.current?.children;
+      if (bars) {
+        for (let index = 0; index < bars.length && index < next.length; index += 1) {
+          (bars[index] as HTMLElement).style.height = Math.max(3, Math.round(next[index] * 20)) + "px";
+        }
+      }
 
       const now = performance.now();
       if (trayRef.current && now - lastTrayIconUpdateRef.current >= 150 && !trayIconUpdateBusyRef.current) {
@@ -1575,6 +1653,30 @@ export default function App() {
           audio.load();
           audio.play().catch((error: unknown) => {
             const name = error instanceof DOMException ? error.name : "";
+            if (name === "AbortError") {
+              // A newer source superseded this play() call. Not a failure: just
+              // start again once the new element state has settled.
+              window.setTimeout(() => {
+                if (settled) return;
+                audio.play().catch((retry: unknown) => {
+                  const retryName = retry instanceof DOMException ? retry.name : "";
+                  if (retryName === "NotAllowedError") {
+                    audio.muted = true;
+                    audio.play().then(() => {
+                      audio.muted = false;
+                      audio.volume = volumePercent / 100;
+                    }).catch(() => {
+                      audio.muted = false;
+                      finish(new Error("Браузер не разрешил воспроизведение"));
+                    });
+                    return;
+                  }
+                  if (retryName === "AbortError") return;
+                  finish(retry instanceof Error ? retry : new Error("Не удалось запустить воспроизведение"));
+                });
+              }, 140);
+              return;
+            }
             if (name !== "NotAllowedError") {
               finish(error instanceof Error ? error : new Error("Браузер не разрешил воспроизведение"));
               return;
@@ -1711,11 +1813,41 @@ export default function App() {
   }
 
   function addFullTrackToQueue(track: FullTrackResult) {
-    setQueue((items) => [...items, {
-      trackId: track.providerId + ":" + track.id,
-      variantId: "full",
-      sourceTrack: track,
-    }]);
+    setQueue((items) => {
+      const duplicate = items.some((item) => item.sourceTrack && trackKey(item.sourceTrack) === trackKey(track));
+      if (duplicate) return items;
+      return [...items, {
+        trackId: track.providerId + ":" + track.id,
+        variantId: "full",
+        sourceTrack: track,
+      }];
+    });
+  }
+
+  async function submitAuth(mode: "sign-in" | "sign-up") {
+    setAuthBusy(true);
+    setAuthMessage("");
+    try {
+      const result = mode === "sign-in"
+        ? await signIn(authBackend, authEmail, authPassword)
+        : await signUp(authBackend, authEmail, authPassword);
+      if (result.ok) {
+        setAccount(result.account);
+        setProfileName(result.account.name);
+        setAuthPassword("");
+        setAuthMessage("Вошел как " + result.account.email);
+      } else {
+        setAuthMessage(result.error);
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  function leaveAccount() {
+    signOut();
+    setAccount(null);
+    setAuthMessage("Аккаунт отключен, профиль остался локальным");
   }
 
   function configureJamendo(event: FormEvent<HTMLFormElement>) {
@@ -2039,6 +2171,22 @@ export default function App() {
     }
   }
 
+  /** Output routing only exists for a plain <audio> element, not for embeds. */
+  const canSwitchOutput = typeof HTMLMediaElement !== "undefined" && "setSinkId" in HTMLMediaElement.prototype;
+
+  function selectOutputDevice(deviceId: string) {
+    setOutputDeviceId(deviceId);
+    const audio = audioRef.current as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
+    if (!audio?.setSinkId) return;
+    void audio.setSinkId(deviceId === "default" ? "" : deviceId).catch(() => {
+      setStreamMessage("Это устройство вывода недоступно");
+    });
+  }
+
+  function cycleCoverSize() {
+    setNpCoverSize((size) => (size === "m" ? "l" : size === "l" ? "s" : "m"));
+  }
+
   /** True while YouTube or SoundCloud is the running source. */
   function embedIsActive(): boolean {
     return Boolean(youtubeTrack || soundCloudTrack) &&
@@ -2130,8 +2278,10 @@ export default function App() {
     // A listener who started the wave keeps rolling with it.
     if (wavePlayRef.current && playNextWaveTrack()) return true;
 
-    // Otherwise continue with the next playable result of the same search.
-    const pool = providerResults.tracks;
+    // Otherwise continue with the next playable result of the same search — one
+    // entry per song, so a second source of the same track is not "the next track".
+    const recentKeys = new Set(playbackHistoryRef.current.slice(-12).map(trackKey));
+    const pool = uniqueBySong(providerResults.tracks).filter((entry) => !recentKeys.has(trackKey(entry)));
     if (currentFullTrack && pool.length > 1) {
       const index = pool.findIndex((entry) => entry.id === currentFullTrack.id);
       const next = pool[index + 1] ?? pool.find((entry) => entry.id !== currentFullTrack.id);
@@ -2443,9 +2593,11 @@ export default function App() {
 
   const recommendationReasons = new Map(recommendations.map((item) => [item.track.id, item.reason]));
   const activeWaveMode = WAVE_MODES.find((mode) => mode.id === waveMode) ?? WAVE_MODES[0];
-  const recommendedTracks = recommendations
-    .map((item) => waveCatalogue.find((track) => track.id === item.track.id))
-    .filter((track): track is Track => Boolean(track));
+  const recommendedTracks = uniqueBySong(
+    recommendations
+      .map((item) => waveCatalogue.find((track) => track.id === item.track.id))
+      .filter((track): track is Track => Boolean(track)),
+  );
   const waveNow = currentFullTrack
     ? { title: currentFullTrack.title, artist: currentFullTrack.artist, artworkUrl: currentFullTrack.artworkUrl ?? "" }
     : recommendedTracks[0] ?? selectedTrack;
@@ -3146,6 +3298,66 @@ export default function App() {
                   <span>Имя профиля</span>
                   <input value={profileName} onChange={(event) => setProfileName(event.target.value)} placeholder="Как тебя показывать?" maxLength={32} />
                 </label>
+
+                <div className="settings-subhead" style={{ marginTop: 14 }}>
+                  <ShieldCheck size={16} />
+                  <div>
+                    <strong>{account ? "Аккаунт подключен" : "Аккаунт · необязательно"}</strong>
+                    <span className="settings-subnote">
+                      {account
+                        ? account.email + " · " + account.backend
+                        : "Любой бэкенд с двумя эндпоинтами /auth/sign-in и /auth/sign-up. Supabase не обязателен"}
+                    </span>
+                  </div>
+                </div>
+
+                {account ? (
+                  <button className="ghost-button" type="button" onClick={leaveAccount}>Выйти из аккаунта</button>
+                ) : (
+                  <form className="settings-inline-form" onSubmit={(event) => { event.preventDefault(); void submitAuth("sign-in"); }}>
+                    <label className="settings-field">
+                      <span>Адрес бэкенда</span>
+                      <input
+                        value={authBackend}
+                        onChange={(event) => setAuthBackend(event.target.value)}
+                        placeholder="https://music-api.example.com"
+                        autoComplete="off"
+                      />
+                    </label>
+                    <label className="settings-field">
+                      <span>Почта</span>
+                      <input
+                        type="email"
+                        value={authEmail}
+                        onChange={(event) => setAuthEmail(event.target.value)}
+                        placeholder="you@example.com"
+                        autoComplete="username"
+                      />
+                    </label>
+                    <label className="settings-field">
+                      <span>Пароль</span>
+                      <input
+                        type="password"
+                        value={authPassword}
+                        onChange={(event) => setAuthPassword(event.target.value)}
+                        placeholder="Минимум 6 символов"
+                        autoComplete="current-password"
+                      />
+                    </label>
+                    <button className="primary-button" type="submit" disabled={authBusy || !authEmail.trim() || authPassword.length < 6}>
+                      {authBusy ? "Подключаем…" : "Войти"}
+                    </button>
+                    <button
+                      className="ghost-button"
+                      type="button"
+                      disabled={authBusy || !authEmail.trim() || authPassword.length < 6}
+                      onClick={() => { void submitAuth("sign-up"); }}
+                    >
+                      Создать
+                    </button>
+                  </form>
+                )}
+                {authMessage && <p className="settings-feedback">{authMessage}</p>}
               </section>
 
               <section className="settings-panel rec-settings-panel">
@@ -3388,7 +3600,7 @@ export default function App() {
       />
 
       {nowPlayingOpen && (
-        <section className="now-playing" role="dialog" aria-modal="true" aria-label="Сейчас играет">
+        <section className={"now-playing np-size-" + npCoverSize} role="dialog" aria-modal="true" aria-label="Сейчас играет">
           {currentFullTrack?.artworkUrl && (
             <div
               className="np-backdrop"
@@ -3409,6 +3621,30 @@ export default function App() {
                 <ListMusic size={20} />
               </button>
             </header>
+
+            <div className="np-extra">
+              <label
+                className="np-chip"
+                title={embedIsActive() ? "Устройство вывода доступно для локальных файлов" : "Устройство вывода звука"}
+              >
+                <Volume2 size={13} />
+                <select
+                  className="np-device"
+                  value={outputDeviceId}
+                  onChange={(event) => selectOutputDevice(event.target.value)}
+                  disabled={!canSwitchOutput || embedIsActive()}
+                  aria-label="Устройство вывода"
+                >
+                  <option value="default">По умолчанию</option>
+                  {outputDevices.map((device) => (
+                    <option key={device.id} value={device.id}>{device.label}</option>
+                  ))}
+                </select>
+              </label>
+              <button className="np-chip" onClick={cycleCoverSize} title="Размер обложки">
+                Обложка: {npCoverSize === "s" ? "S" : npCoverSize === "l" ? "L" : "M"}
+              </button>
+            </div>
 
             <div className="np-stage">
               <div className={"np-orbit" + (streamStatus === "playing" ? " is-playing" : "")}>
@@ -3506,8 +3742,8 @@ export default function App() {
               <div className="player-cover remote-player-fallback"><AudioLines size={20} /></div>
             )
           ) : <CoverArt track={selectedTrack} className="player-cover" />}
-          <div className={"player-equalizer" + (streamStatus === "playing" ? " active" : "")} aria-hidden="true">
-            {visualizerLevels.map((level, index) => <span key={index} style={{ height: Math.max(3, Math.round(level * 20)) + "px" }} />)}
+          <div className={"player-equalizer" + (streamStatus === "playing" ? " active" : "")} aria-hidden="true" ref={equalizerRef}>
+            <span /><span /><span /><span /><span /><span /><span />
           </div>
           <div className="player-track-copy">
             <strong>{currentFullTrack?.title ?? selectedTrack.title}</strong>

@@ -136,7 +136,10 @@ function datasetValue(card: HTMLElement, attributes: string[]): string {
  * Those anchors are turned into cards here, otherwise a whole site looks empty.
  */
 const TRACK_PAGE_LINK =
-  'a[href*="/song/"], a[href*="/track/"], a[href*="/music/"], a[href*="/mp3/"], a[href*="/download/"], a[href*="/files/"]';
+  'a[href*="/song/"], a[href*="/songs/"], a[href*="/track/"], a[href*="/tracks/"], a[href*="/music/"], ' +
+  'a[href*="/mp3/"], a[href*="/mp3-"], a[href*="/download/"], a[href*="/files/"], a[href*="/file/"], ' +
+  'a[href*="/artist/"], a[href*="/artists/"], a[href*="/skachat"], a[href*="/get/"], a[href*="/audio/"], ' +
+  'a[href*="/album/"], a[href*="?id="], a[href*="?mp3="], a[href*=".html"]';
 
 const TITLE_HINTS = '[class*="title"], [class*="name"], [itemprop="name"], [data-title]';
 const ARTIST_HINTS = '[class*="artist"], [class*="author"], [class*="performer"], [itemprop="byArtist"], [data-artist]';
@@ -207,6 +210,30 @@ function parseSiteCards(
     ...[...doc.querySelectorAll<HTMLElement>(cardSelector)].map((card) => ({ card })),
     ...anchorCards(doc, cardSelector).map((anchor) => ({ card: anchor, split: splitAnchorCard(anchor) })),
   ];
+
+  if (!rows.length) {
+    // Unknown template: use plausible track links instead of giving up on the
+    // source. Every candidate is still verified against its own page later.
+    const seenHrefs = new Set<string>();
+    for (const anchor of doc.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+      if (rows.length >= 40) break;
+      const href = anchor.getAttribute("href") ?? "";
+      if (!href || href.startsWith("#") || /^(?:javascript|mailto):/i.test(href)) continue;
+      if (anchor.closest("nav, header, footer, aside")) continue;
+      const text = cleanCardText(anchor.textContent ?? "");
+      if (text.length < 6 || text.length > 160) continue;
+      const absolute = safeHttpUrl(href, sourceUrl);
+      if (!absolute) continue;
+      try {
+        if (new URL(absolute).pathname.replace(/\/+$/, "").split("/").filter(Boolean).length < 2) continue;
+      } catch {
+        continue;
+      }
+      if (seenHrefs.has(absolute)) continue;
+      seenHrefs.add(absolute);
+      rows.push({ card: anchor, split: splitAnchorCard(anchor) });
+    }
+  }
 
   for (const { card, split } of rows) {
     const title = split

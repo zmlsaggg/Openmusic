@@ -59,6 +59,25 @@ Clicking the dock's track block opens `.now-playing`: the cover in the middle of
 
 Sources stay attributed in Настройки → Источники, and every one of the 55 catalogue sites ships enabled by default (`openmusic:catalog-enabled-sources:v2`), so the router no longer quietly prefers a single provider.
 
+## 3c. One song, one entry
+
+Every source spells the same track differently, so the queue used to offer
+"Blinding Lights" three times — Audius, a catalogue MP3 and the YouTube rip.
+`trackKey` folds artist + title to letters and digits and `uniqueBySong` keeps
+one entry per song for the wave list, the "next" pool and the queue. Skipping a
+wave track therefore lands on the next *song*, not on the next mirror of the
+same one.
+
+## 3d. Artwork never falls back to an empty box
+
+`apps/web/src/artwork.ts` asks the iTunes lookup against the local storefront
+(`RU`) first and the US one second, retries with a shortened query, and accepts
+covers hosted on a catalogue's own CDN (any https image URL that is not a
+tracking pixel) instead of only Apple/Deezer hosts. When nothing at all exists,
+`RemoteCover` draws a deterministic gradient with the track's initials, so a
+tile is never blank. Negative lookups are cached for 30 minutes only, unlike the
+90-day hit cache.
+
 ## 4. Wave playback
 
 The wave behaves like a radio station:
@@ -77,3 +96,29 @@ The wave behaves like a radio station:
 ## 6. Visualizer
 
 The level bars are derived from the real playback position (`audio.currentTime`) and playback state, not from an analyser node. The tray equalizer icon uses the same values. This keeps the audio path free of any node that could silence it.
+
+## 6. Account (optional, no vendor lock-in)
+
+`apps/web/src/auth.ts` implements a deliberately tiny contract:
+
+```
+POST {backend}/auth/sign-in   {"email", "password"} -> {"token", "name"?}
+POST {backend}/auth/sign-up   {"email", "password"} -> {"token", "name"?}
+```
+
+The base URL is entered in Настройки → Профиль → Аккаунт. Nothing about Supabase
+is hard-coded — a Worker, PocketBase, a FastAPI stub or a Supabase-compatible
+REST gateway all work; `/api/auth/...` is tried when `/auth/...` answers 404. The
+token is kept in local storage, and without an account the app keeps working
+with the local profile name.
+
+## 7. Interface notes
+
+- The dock's equalizer is written straight into the DOM from the animation
+  loop; it no longer re-renders the app ~12 times per second (that was the
+  stutter in the tray/dock bars).
+- The full-screen player is a glass panel (`backdrop-filter`) with an orbiting
+  ring, a cover-size switch (S/M/L) and an output-device picker that uses
+  `setSinkId` for local audio (embeds cannot be re-routed by the browser).
+- Animations were slowed down across the board: 300/560 ms tokens, gentler
+  lifts, a 26 s ring rotation and no pulsing halo.

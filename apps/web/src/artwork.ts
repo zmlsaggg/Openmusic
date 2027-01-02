@@ -17,7 +17,7 @@ import { useCallback, useEffect, useState } from "react";
 
 const CACHE_KEY = "openmusic:artwork-cache-v1";
 const CACHE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
-const NEGATIVE_TTL_MS = 12 * 60 * 60 * 1000;
+const NEGATIVE_TTL_MS = 30 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 600;
 const ITUNES_ENDPOINT = "https://itunes.apple.com/search";
 
@@ -85,11 +85,23 @@ export function upscaleArtworkUrl(url: string, size = 600): string {
   return url.replace(/\/(\d+)x\1bb\.(jpg|png|webp)$/i, `/${size}x${size}bb.$2`);
 }
 
+const BLOCKED_ARTWORK_HOSTS = /(?:google-analytics|googletagmanager|doubleclick|facebook|vk\.com\/rtrg|mc\.yandex|top-fwz1|adriver)/i;
+const IMAGE_PATH = /\.(?:jpe?g|png|webp|avif)(?:$|[?#])/i;
+const KNOWN_ARTWORK_HOSTS = /mzstatic\.com|dzcdn\.net|audiusindex\.org|open-audio-validator\.com|archive\.org|scdn\.co|sndcdn\.com|ytimg\.com|ggpht\.com|i\.ytimg|lastfm|musicbrainz|coverartarchive/i;
+
+/**
+ * A cover does not have to come from Apple: a site's own CDN is often the only
+ * artwork that exists for a niche release. Anything that is an https image URL
+ * and is not a tracking pixel is accepted.
+ */
 function isValidArtworkUrl(value: unknown): value is string {
   if (typeof value !== "string") return false;
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && /mzstatic\.com|dzcdn\.net|audiusindex\.org|open-audio-validator\.com|archive\.org/i.test(url.hostname);
+    if (url.protocol !== "https:") return false;
+    if (BLOCKED_ARTWORK_HOSTS.test(url.hostname)) return false;
+    if (KNOWN_ARTWORK_HOSTS.test(url.hostname)) return true;
+    return IMAGE_PATH.test(url.pathname + url.search);
   } catch {
     return false;
   }
@@ -217,18 +229,49 @@ async function fetchJson<T>(url: string, timeoutMs = 6500): Promise<T> {
   }
 }
 
-async function lookupItunes(wanted: { artist: string; title: string; album: string }): Promise<string | null> {
-  const query = [wanted.artist, wanted.title].filter(Boolean).join(" ");
-  if (query.length < 3) return null;
-
+async function lookupItunesOnce(
+  term: string,
+  country: string,
+  wanted: { artist: string; title: string; album: string },
+): Promise<string | null> {
+  if (term.length < 3) return null;
   const url = new URL(ITUNES_ENDPOINT);
-  url.searchParams.set("term", query);
+  url.searchParams.set("term", term);
   url.searchParams.set("entity", "song");
-  url.searchParams.set("limit", "8");
-  url.searchParams.set("country", "US");
-
+  url.searchParams.set("limit", "12");
+  url.searchParams.set("country", country);
   const data = await fetchJson<{ results?: ItunesResult[] }>(url.toString());
   return pickBestItunesResult(data.results ?? [], wanted);
+}
+
+async function lookupItunes(wanted: { artist: string; title: string; album: string }): Promise<string | null> {
+  const full = [wanted.artist, wanted.title].filter(Boolean).join(" ").trim();
+  if (full.length < 3) return null;
+
+  // Russian/Ukrainian releases are frequently missing from the US storefront,
+  // which is why covers silently disappeared for some catalogue tracks.
+  const attempts: Array<{ term: string; country: string }> = [
+    { term: full, country: "RU" },
+    { term: full, country: "US" },
+  ];
+
+  // Looser retry: the artist alone plus the first words of the title, which
+  // survives "Song (feat. X) [Remastered 2011]" style naming.
+  const shortTitle = wanted.title.split(/\s+/).slice(0, 4).join(" ");
+  const shortArtist = wanted.artist.split(/\s+/).slice(0, 2).join(" ");
+  if (shortTitle && shortArtist && (shortTitle !== wanted.title || shortArtist !== wanted.artist)) {
+    attempts.push({ term: (shortArtist + " " + shortTitle).trim(), country: "RU" });
+  }
+
+  for (const attempt of attempts) {
+    try {
+      const found = await lookupItunesOnce(attempt.term, attempt.country, wanted);
+      if (found) return found;
+    } catch {
+      // Try the next storefront / query shape.
+    }
+  }
+  return null;
 }
 
 async function lookupSameOrigin(wanted: { artist: string; title: string; album: string }): Promise<string | null> {

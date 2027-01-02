@@ -153,8 +153,9 @@ fn host_matches(actual: &str, expected: &str) -> bool {
 fn build_client(site: CatalogSite) -> Result<Client, String> {
     let allowed_host = site.host.to_string();
     Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36")
-        .timeout(Duration::from_secs(5))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+        .timeout(Duration::from_secs(9))
+        .connect_timeout(Duration::from_secs(5))
         .redirect(Policy::custom(move |attempt| {
             if attempt.previous().len() >= 4 {
                 return attempt.stop();
@@ -394,7 +395,9 @@ async fn fetch_search_page(
     } else {
         client.get(url).query(params)
     }
-    .header("Accept", "text/html,application/xhtml+xml");
+    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+    .header("Accept-Language", "ru,en;q=0.8")
+    .header("Upgrade-Insecure-Requests", "1");
 
     let response = request
         .send()
@@ -459,7 +462,7 @@ pub async fn search_catalog(source_id: String, query: String) -> Result<CatalogS
 
     let started = Instant::now();
     let mut best: Option<(usize, CatalogSearchPayload)> = None;
-    let deadline = started + Duration::from_secs(5);
+    let deadline = started + Duration::from_secs(14);
     for path in search_paths(&site.id) {
         if Instant::now() > deadline {
             break;
@@ -490,7 +493,7 @@ pub async fn search_catalog(source_id: String, query: String) -> Result<CatalogS
 
     // 2) Fall back to discovering the site's own search form — but a source that
     //    already burned its budget must not make the whole sweep wait for it.
-    if started.elapsed() > Duration::from_secs(7) {
+    if started.elapsed() > Duration::from_secs(16) {
         return Err("Источник не ответил вовремя.".to_string());
     }
     let cached_preflight = {
@@ -562,8 +565,8 @@ pub async fn fetch_catalog_page(url: String) -> Result<CatalogPagePayload, Strin
         .ok_or_else(|| "Этот хост не входит в список источников.".to_string())?;
 
     let client = Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36 OpenMusic/0.1")
-        .timeout(Duration::from_secs(8))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+        .timeout(Duration::from_secs(12))
         .redirect(Policy::custom(move |attempt| {
             if attempt.previous().len() >= 4 {
                 return attempt.stop();
