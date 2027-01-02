@@ -92,3 +92,76 @@ export async function fetchCatalogPage(
   inFlight.set(url, promise);
   return promise;
 }
+
+export type CatalogProbe =
+  | { kind: "media"; url: string; mediaUrl: string; contentType: string }
+  | { kind: "json" | "html"; url: string; body: string; contentType: string };
+
+type RawProbePayload = {
+  kind?: unknown;
+  url?: unknown;
+  contentType?: unknown;
+  mediaUrl?: unknown;
+  body?: unknown;
+};
+
+function toProbe(data: RawProbePayload | null): CatalogProbe | null {
+  if (!data || typeof data.kind !== "string") return null;
+  const url = typeof data.url === "string" ? data.url : "";
+  const contentType = typeof data.contentType === "string" ? data.contentType : "";
+  if (data.kind === "media") {
+    const mediaUrl = typeof data.mediaUrl === "string" ? data.mediaUrl : "";
+    if (!/^https?:\/\//i.test(mediaUrl)) return null;
+    return { kind: "media", url: url || mediaUrl, mediaUrl, contentType };
+  }
+  if (data.kind === "json" || data.kind === "html") {
+    const body = typeof data.body === "string" ? data.body : "";
+    if (!body) return null;
+    return { kind: data.kind, url: url, body, contentType };
+  }
+  return null;
+}
+
+/**
+ * Inspect one catalogue URL without downloading the media: does it answer with
+ * audio, with a player API (JSON) or with another page? Used for the download /
+ * play endpoints that track pages expose.
+ */
+export async function probeCatalogMedia(
+  url: string,
+  signal?: AbortSignal,
+): Promise<CatalogProbe | null> {
+  if (!/^https?:\/\//i.test(url)) return null;
+
+  try {
+    if (isTauri()) {
+      const payload = await invoke<RawProbePayload>("probe_catalog_media", { url });
+      return toProbe(payload);
+    }
+
+    const endpoint = new URL("/api/catalog-probe", window.location.origin);
+    endpoint.searchParams.set("url", url);
+    const controller = new AbortController();
+    const abortParent = () => controller.abort();
+    if (signal?.aborted) controller.abort();
+    else signal?.addEventListener("abort", abortParent, { once: true });
+    const timeout = window.setTimeout(() => controller.abort(), 9000);
+
+    try {
+      const response = await fetch(endpoint.toString(), {
+        signal: controller.signal,
+        headers: { Accept: "application/json" },
+      });
+      const contentType = response.headers.get("content-type") ?? "";
+      if (!contentType.includes("application/json")) return null;
+      const data = (await response.json()) as RawProbePayload;
+      if (!response.ok) return null;
+      return toProbe(data);
+    } finally {
+      window.clearTimeout(timeout);
+      signal?.removeEventListener("abort", abortParent);
+    }
+  } catch {
+    return null;
+  }
+}

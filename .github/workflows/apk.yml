@@ -1,0 +1,137 @@
+name: APK build
+
+# Client APK you can download and install straight from GitHub.
+#
+# Runs on every push to an `arena/**` work branch and on demand, builds the
+# universal APK and publishes it two ways:
+#   - as a workflow artifact (per commit),
+#   - as the moving prerelease `apk-latest`, so the phone link always stays
+#     https://github.com/zmlsaggg/Openmusic/releases/download/apk-latest/OpenMusic.apk
+#
+# The `apk-latest` tag never starts with `v`, so the automatic release pipeline
+# (which looks only at `v*` tags) is not affected.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit to build (default: the branch the workflow runs from)"
+        required: false
+        default: ""
+        type: string
+  push:
+    branches:
+      - "arena/**"
+    paths-ignore:
+      - ".github/workflows/**"
+      - "docs/**"
+      - "**/*.md"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Build APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+
+      - name: Set Android NDK environment
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install Rust and Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/web/src-tauri -> apps/web/src-tauri/target"
+
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Initialize Android project
+        run: npm run mobile:android:init
+
+      - name: Build universal APK
+        run: npm run mobile:android:build
+
+      - name: Collect the APK
+        id: apk
+        run: |
+          set -euo pipefail
+          found=$(find apps/web/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)
+          if [ -z "$found" ]; then
+            echo "No APK produced" >&2
+            exit 1
+          fi
+          mkdir -p dist-apk
+          cp "$found" "dist-apk/OpenMusic-${GITHUB_SHA::7}.apk"
+          cp "$found" dist-apk/OpenMusic.apk
+          ls -l dist-apk
+          echo "path=dist-apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenMusic-APK-${{ github.sha }}
+          path: dist-apk/OpenMusic-*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish the moving apk-latest prerelease
+        if: github.event_name == 'push' || inputs.ref == '' || inputs.ref == 'main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          notes="Автосборка APK из ${GITHUB_REF_NAME} (${GITHUB_SHA::7}). Ставится поверх предыдущей версии; ярлык всегда указывает на последнюю сборку."
+          gh release delete apk-latest --cleanup-tag --yes >/dev/null 2>&1 || true
+          gh release create apk-latest dist-apk/OpenMusic.apk \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "OpenMusic APK (последняя сборка ${GITHUB_SHA::7})" \
+            --notes "$notes"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### APK"
+            echo ""
+            echo "- Сборка: \`${GITHUB_SHA::7}\`"
+            echo "- Артефакт: \`OpenMusic-APK-${GITHUB_SHA}\`"
+            echo "- Прямая ссылка: https://github.com/zmlsaggg/Openmusic/releases/download/apk-latest/OpenMusic.apk"
+          } >> "$GITHUB_STEP_SUMMARY"

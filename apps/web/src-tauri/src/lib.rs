@@ -133,6 +133,7 @@ pub fn run() {
             catalog::search_catalog,
             catalog::search_ccmixter,
             catalog::fetch_catalog_page,
+            catalog::probe_catalog_media,
             youtube::search_youtube_html,
             open_external
         ])

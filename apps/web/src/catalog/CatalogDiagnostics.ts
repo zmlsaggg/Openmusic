@@ -16,7 +16,7 @@
 import type { CatalogAggregatorService } from "./CatalogAggregatorService";
 import { CATALOG_SEARCH_SOURCES, searchOneCatalog } from "./CatalogNetworkSearch";
 import { fetchCatalogPage } from "./catalogPage";
-import { extractAudioUrlFromHtml } from "./declaredAudio";
+import { filesFromTrackPage } from "./pageMedia";
 
 export type DiagnosticState = "audio" | "page" | "empty" | "blocked" | "skipped";
 
@@ -93,14 +93,14 @@ async function diagnoseOne(
         if (!pageUrl) continue;
         const page = await fetchCatalogPage(pageUrl, signal);
         if (!page) continue;
-        const audio = extractAudioUrlFromHtml(page.html, page.pageUrl);
-        if (audio) {
+        const files = await filesFromTrackPage(page.html, page.pageUrl, signal);
+        if (files.length) {
           return {
             ...base,
             cards,
             state: "page",
             pageUrl,
-            detail: "страница трека публикует файл",
+            detail: "страница трека отдаёт файл (" + files.length + " ссылок, включая download/play)",
           };
         }
       }

@@ -616,6 +616,128 @@ pub async fn fetch_catalog_page(url: String) -> Result<CatalogPagePayload, Strin
     Ok(CatalogPagePayload { page_url: page_url.to_string(), html })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogProbePayload {
+    /// "media" — the URL answered with audio (or redirected to it outside the
+    /// allowlist), "json" — a player API answered, "html" — another page.
+    kind: String,
+    url: String,
+    content_type: String,
+    media_url: Option<String>,
+    body: String,
+}
+
+fn same_site(actual: &str, expected: &str) -> bool {
+    host_matches(actual, expected)
+}
+
+/// Look at what a catalogue URL really returns.
+///
+/// Track pages on these templates usually hand the file over through a second
+/// request — `/download/123`, `/play/123`, a player API that answers JSON, or a
+/// redirect to a CDN. This command inspects such a URL without downloading the
+/// media: an audio response is reported as `media` (the client probes it), JSON
+/// is returned so the client can pull the URL out of it, and HTML is returned for
+/// one more level of parsing.
+#[tauri::command]
+pub async fn probe_catalog_media(url: String) -> Result<CatalogProbePayload, String> {
+    let parsed = Url::parse(url.trim()).map_err(|error| format!("Некорректная ссылка: {error}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("Разрешены только http/https ссылки.".to_string());
+    }
+    let host = parsed.host_str().unwrap_or_default().to_string();
+    let site = SITES
+        .iter()
+        .find(|site| host_matches(&host, site.host))
+        .copied()
+        .ok_or_else(|| "Этот хост не входит в список источников.".to_string())?;
+
+    let client = Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36")
+        .timeout(Duration::from_secs(9))
+        .redirect(Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.stop();
+            }
+            match attempt.url().host_str() {
+                Some(candidate) if same_site(candidate, site.host) => attempt.follow(),
+                _ => attempt.stop(),
+            }
+        }))
+        .build()
+        .map_err(|error| format!("Не удалось создать HTTP-клиент: {error}"))?;
+
+    let response = client
+        .get(parsed.clone())
+        .header("Accept", "*/*")
+        .header("Range", "bytes=0-0")
+        .header("Referer", format!("{}/", site.origin))
+        .send()
+        .await
+        .map_err(|error| format!("Источник недоступен: {error}"))?;
+
+    let status = response.status();
+    let final_url = response.url().to_string();
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    // A redirect that leaves the catalogue is a CDN: report the target, never
+    // download it here.
+    if status.is_redirection() {
+        if let Some(location) = response.headers().get(reqwest::header::LOCATION) {
+            if let Ok(value) = location.to_str() {
+                if let Ok(target) = response.url().join(value) {
+                    if matches!(target.scheme(), "http" | "https") {
+                        return Ok(CatalogProbePayload {
+                            kind: "media".to_string(),
+                            url: final_url,
+                            content_type,
+                            media_url: Some(target.to_string()),
+                            body: String::new(),
+                        });
+                    }
+                }
+            }
+        }
+        return Err(format!("Источник ответил редиректом {status}."));
+    }
+
+    if !status.is_success() {
+        return Err(format!("Источник ответил HTTP {status}."));
+    }
+
+    let looks_media = content_type.starts_with("audio/")
+        || content_type.starts_with("video/")
+        || content_type.contains("application/octet-stream")
+        || content_type.contains("mpegurl");
+
+    if looks_media {
+        return Ok(CatalogProbePayload {
+            kind: "media".to_string(),
+            url: final_url.clone(),
+            content_type,
+            media_url: Some(final_url),
+            body: String::new(),
+        });
+    }
+
+    let limit = if content_type.contains("json") { 300_000 } else { 2_500_000 };
+    let body = read_bounded(response, limit).await?;
+
+    Ok(CatalogProbePayload {
+        kind: if content_type.contains("json") { "json".to_string() } else { "html".to_string() },
+        url: final_url,
+        content_type,
+        media_url: None,
+        body,
+    })
+}
+
 #[tauri::command]
 pub async fn search_ccmixter(query: String) -> Result<String, String> {
     let query = query.trim();

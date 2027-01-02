@@ -98,6 +98,107 @@ export function extractAudioUrlFromHtml(html: string, base?: string): string | u
   return undefined;
 }
 
+
+/** JSON/JS escapes and HTML entities that hide a URL from a naive regex. */
+function unescapeMarkup(value: string): string {
+  return value
+    .replace(/\\\//g, "/")
+    .replace(/\\u002[fF]/g, "/")
+    .replace(/\\u0026/gi, "&")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/g, "'");
+}
+
+/**
+ * Every audio file a page publishes, best first.
+ *
+ * Catalogue templates hide the file in a dozen places: player attributes, inline
+ * player config (`"file": "…mp3"`), escaped JSON, download endpoints that answer
+ * with a redirect. Everything visible in the markup is collected here; the order
+ * is "most likely to be the real track" first, and duplicates are dropped.
+ */
+export function extractAudioCandidates(html: string, base?: string): string[] {
+  const found: string[] = [];
+  const push = (raw: string | null | undefined) => {
+    if (!raw) return;
+    const url = normalize(unescapeMarkup(raw), base);
+    if (url && !found.includes(url)) found.push(url);
+  };
+
+  for (const match of html.matchAll(/<(?:audio|video|source)\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) {
+    push(match[1]);
+  }
+  for (const match of html.matchAll(
+    /\bdata-(?:mp3|mp3-url|file|audio|audio-url|url|src|stream|download|track-url|song-url|play|href|source)\s*=\s*["']([^"']+)["']/gi,
+  )) {
+    push(match[1]);
+  }
+  for (const match of html.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"']+\.(?:mp3|m4a|aac|ogg|oga|opus|flac)[^"']*)["']/gi)) {
+    push(match[1]);
+  }
+  // Inline player config: jPlayer/JW/`new Audio(...)`, plain objects, JSON blobs.
+  for (const match of html.matchAll(
+    /["'](?:file|mp3|audio|audio_url|audioUrl|audioFile|track_url|stream_url|streamUrl|download_url|downloadUrl|src|source|url)["']\s*[:=]\s*["']([^"']{6,600})["']/gi,
+  )) {
+    push(match[1]);
+  }
+  // A CDN URL handed over as a query parameter, usually base64-free but escaped.
+  for (const match of html.matchAll(/[?&](?:file|url|mp3|audio|src|link)=([^&"'\s]{8,600})/gi)) {
+    let value = match[1];
+    try {
+      value = decodeURIComponent(value);
+    } catch {
+      // Leave it encoded when it is not valid percent-encoding.
+    }
+    if (/^https?:\/\//i.test(value)) push(value);
+  }
+  // Last resort: any literal file reference in the markup or inline scripts.
+  for (const match of html.matchAll(new RegExp(DECLARED_AUDIO_URL.source, "gi"))) {
+    push(match[0]);
+  }
+
+  return found;
+}
+
+/**
+ * Endpoints a template uses to hand the file over: `/download/123`,
+ * `/play/123`, an AJAX handler in an `onclick`, a form action. They are fetched
+ * with `probe_catalog_media`, which reports a media URL, JSON or another page.
+ */
+export function extractPlaybackEndpoints(html: string, base: string, host: string): string[] {
+  const endpoints: string[] = [];
+  const add = (raw: string | null | undefined) => {
+    if (!raw) return;
+    const absolute = safeHttpUrl(unescapeMarkup(raw), base);
+    if (!absolute) return;
+    let parsed: URL;
+    try {
+      parsed = new URL(absolute);
+    } catch {
+      return;
+    }
+    const sameHost = parsed.hostname === host || parsed.hostname.endsWith("." + host);
+    if (!sameHost) return;
+    if (!PLAYBACK_ENDPOINT_TEST.test(parsed.pathname + parsed.search)) return;
+    if (/\.(?:css|js|png|jpe?g|gif|svg|webp|ico)(?:$|\?)/i.test(parsed.pathname)) return;
+    const value = parsed.toString();
+    if (!endpoints.includes(value)) endpoints.push(value);
+  };
+
+  for (const match of html.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi)) add(match[1]);
+  for (const match of html.matchAll(/<form\b[^>]*\baction\s*=\s*["']([^"']+)["']/gi)) add(match[1]);
+  for (const match of html.matchAll(/\bdata-(?:url|href|action|endpoint|link)\s*=\s*["']([^"']+)["']/gi)) add(match[1]);
+  // Handlers written into the markup: onclick="play('/download/123')".
+  for (const match of html.matchAll(/["'](\/[\w\-./]*(?:download|play|stream|get|dl|skachat)[\w\-./?=&]*)["']/gi)) {
+    add(match[1]);
+  }
+
+  return endpoints.slice(0, 4);
+}
+
+const PLAYBACK_ENDPOINT_TEST = /(?:^|\/)(?:download|down|dl|play|player|stream|listen|get|skachat|audio|mp3|file|files|media)(?:\/|\?|$|=)/i;
+
 /** Plain text of a page, used to verify that a track page is the right track. */
 export function pagePlainText(html: string, limit = 400_000): string {
   return html
