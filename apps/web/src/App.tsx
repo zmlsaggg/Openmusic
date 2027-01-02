@@ -2982,6 +2982,15 @@ export default function App() {
                 </div>
               </section>
 
+              <div className="wave-moodrow">
+                <span className="wave-moodrow-caption">Настроение</span>
+                <div className="mood-filter-row wave-moods">
+                  {moodFilters.map((item) => (
+                    <button className={mood === item.id ? "active" : ""} key={item.id} onClick={() => setMood(item.id)}>{item.label}</button>
+                  ))}
+                </div>
+              </div>
+
               <section className="wave-next">
                 <div className="section-heading">
                   <h2>Дальше в волне</h2>
@@ -3019,12 +3028,6 @@ export default function App() {
                     ))}
                 </ol>
               </section>
-
-              <div className="mood-filter-row wave-moods">
-                {moodFilters.map((item) => (
-                  <button className={mood === item.id ? "active" : ""} key={item.id} onClick={() => setMood(item.id)}>{item.label}</button>
-                ))}
-              </div>
 
               {worldChart.length > 0 && (
                 <section className="home-section">

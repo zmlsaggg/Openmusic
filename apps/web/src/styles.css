@@ -2263,3 +2263,18 @@ audio, video { animation: none !important; }
   position: absolute;
   z-index: 0;
 }
+
+.wave-moodrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 18px;
+}
+.wave-moodrow-caption {
+  color: var(--subtle);
+  font: 500 9.5px var(--font-mono);
+  letter-spacing: .2em;
+  text-transform: uppercase;
+}
+.wave-moodrow .wave-moods { margin: 0; }
