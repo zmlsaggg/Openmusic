@@ -19,11 +19,13 @@ The default set retains the earlier 14 catalogue integrations and adds eight pub
 - Audset — audset.ru
 - TuneMir — tunemir.com
 - Hitmo — hitmo.club
+- Hitmo (music) — music.hitmo.net
 - MuzFine — muzfine.net
 - ZZZ.fm — zzz.fm
 - Zunor — zunor.net
 - Musify — musify.club
 - MP3UK — mp3uk.net
+- MP3UK Platina — platina.mp3uk.net
 - Muzze — muzze.net
 - MP3Phoenix — mp3phoenix.net
 - Vol.az — vol.az
